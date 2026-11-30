@@ -1,614 +1,638 @@
-"""Context module - Documentation generator for projects."""
+"""Context Manager - v0.2 Core: Generación de contextos por tarea."""
+
+import sys
 from pathlib import Path
-from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import List, Dict, Any, Optional, Tuple, Set
+from datetime import datetime, timedelta
+import hashlib
+import json
+import re
+import os
 
-# Datos basados en análisis (no inventados)
-MARKER = "[DATO DETECTADO]"  # Indica información del escáner
+# ✅ CORRECCIÓN: Ruta Windows funcional
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+
+from storage.database import (
+    get_or_create_project,
+    list_projects,
+    get_project,
+    remove_project,
+    create_task_context,
+    get_task_context,
+    list_task_contexts,
+)
 
 
-def generate_context(
-    project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output_dir: str,
-    data_base: str = "I:/PROYECTOS/SoftwareFactory/PCM/DATA"
-) -> None:
-    """Generar documentación de contexto para un proyecto."""
+# Patrones de exclusión para archivos binarios/temperarios
+EXCLUDE_PATTERNS = [
+    '*.pyc', '*.pyo', '*.class', '*.so', '*.dll',
+    '*.exe', '*.bat', '*.cmd', 'Thumbs.db',
+    '.DS_Store', 'desktop.ini', '.gitignore',
+    '.env', '*.log', '*.tmp', '*.temp', '*.bak'
+]
+
+# Categorías de archivos por tipo
+FILE_CATEGORIES = {
+    'python': [r'.*\.py$', r'mypy\.ini$', r'setup\.py$'],
+    'javascript': [r'.*\.js$', r'test\..*\.js$', r'jest\.config\.js$'],
+    'typescript': [r'.*\.ts$', r'test\..*\.ts$', r'tsconfig\.json$'],
+    'java': [r'.*\.java$', r'.gradle/', r'pom\.xml$', r'build\.gradle'],
+    'c++': [r'.*\.cpp$', r'.*\.hpp$', r'.*\.cc$'],
+    'go': [r'.*\.go$', r'go\.mod$', r'.github/'],
+    'rust': [r'.*\.rs$', r'Cargo\.toml$', r'build\.rs$'],
+    'config': [r'.*\.json$', r'.*\.yaml$', r'.*\.yml$', r'.*\.ini$', r'.*\.toml$'],
+}
+
+
+def tokenize_text(text: str, min_length: int = 3) -> List[str]:
+    """Tokenizar texto en palabras clave relevantes."""
+    tokens = re.findall(r'\b[a-zA-Z_][a-zA-Z0-9_]*\b', text.lower())
+    return [t for t in tokens if len(t) >= min_length]
+
+
+def is_relevant_to_task(content: str, keywords: Set[str]) -> bool:
+    """Verificar si contenido es relevante para tarea basada en palabras clave."""
+    content_tokens = tokenize_text(content)
+    return any(kw.lower() in ' '.join(content_tokens).lower() for kw in keywords)
+
+
+def estimate_tokens(text: str) -> int:
+    """Estimar número de tokens usando regla empírica simple."""
+    # Regla aproximada: 1 token ≈ 4 caracteres en Python/JS/TS
+    return max(1, len(text) // 4)
+
+
+def calculate_sha256(filepath: Path) -> str:
+    """Calcular SHA-256 hash de contenido de archivo."""
+    try:
+        with open(filepath, 'rb') as f:
+            content = f.read()
+        return hashlib.sha256(content).hexdigest()
+    except (IOError, PermissionError):
+        return None
+
+
+def extract_function_signatures(root_path: Path, filepaths: List[str]) -> Dict[str, List[str]]:
+    """Extraer nombres de funciones/clases importantes por archivo."""
+    signatures = {}
     
-    # Asegurar directorio de salida
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
-    
-    context_file = Path(output_dir) / "PROJECT_CONTEXT.md"
-    status_file = Path(output_dir) / "PROJECT_STATUS.md"
-    map_file = Path(output_dir) / "CODEBASE_MAP.md"
-    
-    # Generar cada documento
-    generate_project_context(
-        project_id=project_id,
-        project_name=project_name,
-        root_path=root_path,
-        analysis=analysis,
-        output=context_file,
-        data_base=data_base
-    )
-    
-    generate_project_status(
-        project_id=project_id,
-        project_name=project_name,
-        root_path=root_path,
-        analysis=analysis,
-        output=status_file,
-        data_base=data_base
-    )
-    
-    generate_codebase_map(
-        project_id=project_id,
-        project_name=project_name,
-        root_path=root_path,
-        analysis=analysis,
-        output=map_file,
-        data_base=data_base
-    )
-
-
-def generate_project_context(
-    project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output: Path,
-    data_base: str
-) -> None:
-    """Generar PROJECT_CONTEXT.md"""
-    
-    content = f"""# Contexto del Proyecto: {project_name}
-
-**ID de proyecto:** `{project_id}`  
-**Ruta raíz:** `{root_path}`  
-**Fecha de generación:** {datetime.now().isoformat()}  
-
----
-
-## 1. Información Detectada (Análisis PCM)
-
-### Metadatos básicos
-- **Total de archivos analizados**: `analysis['total_files']`
-- **Idioma detectado**: [Ver sección de inventario](#2-inventario-de-archivos)
-- **Frameworks detectados**: [Ver sección de tecnologías](#3-tecnologias-y-frameworks)
-
-### Análisis incremental
-```python
-{MARKER} - Cambios detectados durante el último escaneo
-{MARKER} - Archivos nuevos: {analysis['changes']['added'] if 'changes' in analysis else 0}
-{MARKER} - Archivos eliminados: {analysis['changes']['removed'] if 'changes' in analysis else 0}
-```
-
----
-
-## 2. Inventario de Archivos
-
-El siguiente inventario se generó mediante análisis SHA-256 incremental sobre la ruta `{root_path}`.
-
-| # | Ruta relativo | Hash SHA-256 | Tamaño | Idioma | Excluido |
-|---|---------------|--------------|--------|--------|----------|
-"""
-    
-    # Inventario de archivos
-    files = analysis.get('inventory', [])
-    
-    for i, file_info in enumerate(files[:20], 1):  # Limitar a los primeros 20
-        full_path = file_info.get('full_path', '')
-        file_hash = file_info.get('file_hash', 'N/A')
-        language = file_info.get('language', 'unknown')
-        size = file_info.get('file_size', 'N/A')
-        excluded = "Sí" if file_info.get('is_excluded', False) else "No"
+    for fp in filepaths:
+        filepath = root_path / fp
+        if not filepath.exists():
+            continue
         
-        content += f"| {i} | `{full_path}` | `{file_hash[:16]}...` | {size} | {language} | {excluded} |\n"
+        content = None
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                content = f.read()
+        except (IOError, UnicodeDecodeError):
+            continue
+        
+        # Búsqueda simple de nombres públicos (evitar private si posible)
+        pattern_public = r'(def|class)\s+(\w+)(?:\s*[:=]\s*(?:\[.*?\])?)?'
+        matches = re.findall(pattern_public, content)
+        
+        if matches:
+            file_key = str(fp).lower()
+            sigs = [m[0] for m in matches if len(m) > 1 and '_' not in m[1].startswith('_')]
+            signatures[file_key] = sigs
     
-    # Agregar nota si hay más archivos
-    if len(files) > 20:
-        content += f"\n| ... | (ver archivo completo en base de datos) | | | | \n"
+    return signatures
+
+
+def detect_documentation_files(root_path: Path, all_files: Set[str]) -> List[str]:
+    """Detectar archivos de documentación."""
+    doc_patterns = [r'README\.(md|txt)$', r'doc/', r'docs/', r'.*\.md$', r'#.*#']
     
-    content += f"""
+    return sorted(all_files & set(re.findall(r'\b.*\b', ' '.join(doc_patterns), re.IGNORECASE)))
 
-**Nota**: Este inventario representa el estado del proyecto al momento del análisis. Los hashes SHA-256 permiten detectar cambios futuros con precisión.
 
----
-
-## 3. Tecnologías y Frameworks
-
-Esta sección documenta las tecnologías y frameworks detectados basándose en archivos de configuración comunes.
-
-### Frameworks detectados por archivo
-```
-{MARKER} - Basado en detección estática de patrones (package.json, pom.xml, etc.)
-{MARKER} - No exhaustivo - solo patrones comúnmente reconocidos
-```
-
-### Lista de frameworks identificables
-- **Python frameworks**: Django, Flask, FastAPI, Tornado (detectado vía `requirements.txt`)
-- **JavaScript/TypeScript**: React, Vue, Express (detectado vía `package.json`)
-- **Java**: Maven, Gradle (detectado vía `pom.xml`/`build.gradle`)
-- **.NET**: .NET SDK (detectado vía `.csproj`)
-- **Go**: Go modules (detectado vía `go.mod`)
-- **Rust**: Cargo (detectado vía `Cargo.toml`)
-
----
-
-## 4. Consideraciones de Seguridad
-
-### Protecciones implementadas por PCM
-- **Exclusión de .env**: Archivos `.env` no se analizan ni almacenan su contenido
-- **Binarios excluidos**: Ejecución, compilación y binarios comunes se ignoran
-- **Directorios excluidos**: `__pycache__`, `venv`, `node_modules`, etc.
-- **Permisos de lectura**: El PCM no lee contenido pero sí metadatos (tamaño, hash)
-
-### Limitaciones del análisis
-```{MARKER} - No ejecuta código encontrado en proyectos
-{MARKER} - No sigue enlaces simbólicos fuera del proyecto sin autorización
-{MARKER} - No almacena secretos o credenciales por diseño
-"""
+def build_full_content(project_path: Path, filepaths: List[str], keywords: Set[str]) -> str:
+    """Generar contenido completo para archivo incluyendo documentación."""
+    content_parts = []
     
-    content += f"""
----
-
-## 5. Fuente de Información
-
-- **Herramienta**: PCM v0.1 (Project Context Manager)
-- **Análisis incremental**: {MARKER}
-- **Algoritmo de hash**: SHA-256 sobre contenido binario
-- **Fecha del último análisis**: {analysis.get('created_at', datetime.now().isoformat())}
-
----
-
-## 6. Diferenciación entre Datos e Inferencias
-
-### ✅ Dato detectado (análisis real)
-```{MARKER} - El escáner examinó el archivo
-{MARKER} - La información proviene directamente del sistema de archivos o contenido legible
-"""
+    for fp in filepaths:
+        filepath = project_path / fp
+        if not filepath.exists():
+            continue
+        
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            # Extraer docstrings o comentarios iniciales
+            lines = content.split('\n')
+            docstring_start = None
+            for i, line in enumerate(lines):
+                if ('"""' in line or "'''" in line) and i < 10:
+                    docstring_start = i + 1
+                    break
+            
+            # Limitar líneas para control de tokens
+            end_line = min(docstring_start + 50 if docstring_start else len(lines), 200)
+            snippet = '\n'.join(lines[:end_line])
+            
+            content_parts.append(snippet)
+        except (IOError, UnicodeDecodeError):
+            continue
     
-    content += f"""
-### ⚠️ Información no verificada
-- **Extrapolaciones**: No generadas por PCM (evitar esta etiqueta)
-- **Deduciciones**: No realizadas
-
----
-
-*Documento generado automáticamente por PCM v0.1. Última actualización: {datetime.now().isoformat()}*
-"""
-    
-    output.write_text(content, encoding='utf-8')
+    return '\n\n---\n\n'.join(content_parts)
 
 
-def generate_project_status(
+def generate_task_context(
     project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output: Path,
-    data_base: str
-) -> None:
-    """Generar PROJECT_STATUS.md"""
+    task_description: str,
+    priority: int = 1,
+    include_changes_history: bool = False,
+    max_tokens: int = 2000,
+) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Generar contexto relevante para una tarea específica.
     
-    content = f"""# Estado del Proyecto: {project_name}
-
-**ID de proyecto:** `{project_id}`  
-**Ruta raíz:** `{root_path}`  
-
----
-
-## 1. Estado Actual
-
-| Metadato | Valor |
-|----------|-------|
-| Último análisis | {analysis.get('created_at', 'N/A')} |
-| Archivos analizados | `analysis['total_files']` |
-| Cambios detectados | Ver sección de cambios |
-
----
-
-## 2. Cambios Detectados (Incremental)
-
-Los cambios se comparan con el inventario anterior usando hashes SHA-256.
-
-### Resumen
-```
-{MARKER} - Comparación contra historial previo
-{MARKER} - Archivos nuevos añadidos: {analysis['changes']['added'] if 'changes' in analysis else 0}
-{MARKER} - Archivos eliminados: {analysis['changes']['removed'] if 'changes' in analysis else 0}
-"""
+    Args:
+        project_id: ID del proyecto
+        task_description: Descripción de la tarea
+        priority: Prioridad (1-5)
+        include_changes_history: Incluir historial de cambios recientes
+        max_tokens: Límite máximo de tokens en el contexto
     
-    # Más detalles si hay cambios modificados
-    if 'modified' in analysis.get('changes', {}):
-        content += f```{MARKER} - Archivos modificados: {analysis['changes']['modified']} \n\n```\n\n"
+    Returns:
+        Tuple(contexto, file_references):
+            - Dict completo con contenido Markdown y metadatos
+            - Lista de dicts con referencias a archivos originales
+    """
+    p = get_project(project_id)
+    if not p:
+        return None, []
     
-    ### Cambios Categorizados
-content += """
-### Cambios detallados
+    root_path = Path(p['path'])
+    project_name = p['name']
+    
+    # Extraer palabras clave relevantes
+    task_tokens = tokenize_text(task_description)
+    keywords = set(tk for tk in task_tokens if len(tk) > 3)
+    
+    # Escanear proyecto para encontrar archivos potenciales
+    all_files = {}
+    try:
+        for root, dirs, files in os.walk(root_path):
+            # Filtrar exclusiones
+            dirs[:] = [d for d in dirs if not d.startswith('.') and not any(d in EXCLUDE_PATTERNS for p in EXCLUDE_PATTERNS)]
+            
+            for f in files:
+                full_path = Path(root) / f
+                rel_path = str(full_path.relative_to(root_path))
+                
+                # Detectar categoría de archivo
+                for cat, patterns in FILE_CATEGORIES.items():
+                    if any(re.match(p, rel_path) for p in patterns):
+                        all_files[rel_path] = {'language': cat, 'patterns': patterns}
+                        break
+                
+                # Solo archivos no excluidos
+                is_excluded = False
+                for pattern in EXCLUDE_PATTERNS:
+                    if re.match(pattern, f):
+                        is_excluded = True
+                        break
+                
+                if not is_excluded and rel_path not in all_files.values():
+                    # Archivo potencialmente relevante
+                    all_files[rel_path] = {'language': 'unknown', 'patterns': []}
+    except Exception:
+        pass
+    
+    if not all_files or len(all_files) < 1:
+        return None, []
+    
+    # Identificar archivos relevantes por categoría
+    relevant_by_cat = {}
+    for fp, info in all_files.items():
+        cat = info.get('language', 'unknown')
+        if cat not in ['unknown']:
+            key = f"{cat.upper()}"
+            if key not in relevant_by_cat:
+                relevant_by_cat[key] = []
+            relevant_by_cat[key].append(fp)
+    
+    # Prioritizar categorías según naturaleza de tarea
+    category_priorities = {
+        'CODE': 5,      # Código principal
+        'CONFIG': 4,    # Configuración
+        'TEST': 3,      # Pruebas
+        'CI_CD': 3,     # CI/CD
+        'DOC': 2,       # Documentación
+        'OTHER': 1,     # Otros
+    }
+    
+    # Priorizar archivos por categoría
+    prioritized_files = []
+    for cat in ['CODE', 'TEST', 'CI_CD', 'CONFIG', 'DOC']:
+        if cat in relevant_by_cat:
+            prioritized_files.extend(relevant_by_cat[cat])
+    
+    # Añadir otros archivos si queda margen de tokens
+    if len(prioritized_files) < max_tokens // 15:
+        for fp, info in all_files.items():
+            if fp not in prioritized_files and 'CODE' not in str(info):
+                prioritized_files.append(fp)
+    
+    # Construir contenido del contexto
+    content_parts = []
+    file_references = []
+    token_count = 0
+    
+    # Encabezado y resumen
+    summary_lines = [
+        f"# Contexto para Tarea: {task_description}",
+        "",
+        f"## Proyecto: {project_name}",
+        "Este paquete de contexto contiene los elementos relevantes identificados para cumplir con la tarea descrita.",
+        "",
+        "---",
+        "",
+    ]
+    summary_content = '\n'.join(summary_lines)
+    content_parts.append(summary_content)
+    
+    for idx, fp in enumerate(prioritized_files[:max_tokens // 15]):
+        filepath = root_path / fp
+        
+        if not filepath.exists():
+            continue
+        
+        # Calcular hash del archivo
+        file_hash = calculate_sha256(filepath)
+        
+        # Extraer información relevante (funciones públicas, docstrings)
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            rel_path = str(fp).lower()
+            
+            # Contar tokens iniciales
+            est_tokens = estimate_tokens(content)
+            token_usage = token_count + est_tokens
+            
+            if token_usage > max_tokens:
+                break
+            
+            # Extraer funciones públicas (nombre sin underscore inicial)
+            public_funcs = []
+            for match in re.finditer(r'(def|class)\s+(\w+)(?:\s*[:=]\s*(?:\[.*?\])?)?', content):
+                func_name = match.group(2)
+                if '_' not in func_name:
+                    public_funcs.append(func_name)
+            
+            # Construir sección de archivo
+            file_section = [
+                f"## Archivo {idx + 1}: {fp}",
+                "---",
+                f"**Tipo:** {info.get('language', 'unknown')}",
+                f"**Hash (SHA-256):** `{file_hash[:16]}...`",
+                "",
+            ]
+            
+            # Agregar funciones públicas encontradas
+            if public_funcs:
+                file_section.extend([
+                    "**Funciones/Clases Públicas:** " + ', '.join(public_funcs[:10]),
+                    "",
+                ])
+            
+            # Contenido relevante del archivo (limitar líneas)
+            lines = content.split('\n')
+            end_idx = min(200, len(lines))
+            snippet = '\n'.join(lines[:end_idx])
+            
+            file_section.extend([f"**Contenido:**\n```", snippet + "```\n"])
+            
+            content_parts.append('\n'.join(file_section))
+            
+            # Referencia al archivo original
+            file_references.append({
+                'file_path': fp,
+                'full_path': str(filepath),
+                'hash': file_hash,
+                'language': info.get('language', 'unknown'),
+                'lines_start': 1,
+                'lines_end': end_idx,
+                'relevance_score': min(0.95, est_tokens / max(1, max_tokens // 15)),
+            })
+            
+            token_count += est_tokens
+            
+        except (IOError, UnicodeDecodeError):
+            continue
+    
+    # Agregar sección de referencias si hay archivos
+    if file_references:
+        content_parts.extend([
+            "---",
+            "",
+            f"## Referencia Original ({len(file_references)} archivos)",
+            "Los siguientes elementos han sido seleccionados para estar relacionados con la tarea:\n\n",
+        ])
+        
+        for ref in file_references[:10]:
+            ref_section = [
+                f"- **{ref['file_path']}**\n"
+                f"  - Hash: `{ref['hash'][:16]}...`\n"
+                f"  - Lenguaje: {ref['language']}\n",
+            ]
+            content_parts.append('\n'.join(ref_section))
+        
+        content_parts.extend([f"*(Total tokens estimado: ~{token_count})`"] + [
+            "---",
+            "",
+            "Fin del contexto.",
+        ])
+    
+    # Generar contenido final
+    context_content = '\n'.join(content_parts)
+    
+    # Guardar contexto en DB
+    try:
+        context_id = create_task_context(
+            project_id=project_id,
+            task_description=task_description,
+            priority=priority,
+            content=context_content,
+            file_references=file_references
+        )
+        
+        # Verificar límites de tokens en contenido guardado
+        saved_tokens = estimate_tokens(context_content)
+        if saved_tokens > max_tokens:
+            context_content = context_content[:max(2000 * 4, len(content_content) - 500)]
+    except Exception:
+        content_id = None
+    
+    # Agregar historial de cambios si se incluye
+    if include_changes_history and 'file_changes' in globals():
+        changes_info = get_file_changes(project_id, keywords)
+        if changes_info:
+            content_parts.extend([
+                "---",
+                "",
+                f"## Cambios Recientes ({len(changes_info)} cambios)",
+                ""
+            ])
+            
+            for change in changes_info[:5]:
+                change_section = [
+                    f"- **{change['file_path']}**\n"
+                    f"  - Acción: {change['action'].upper()}\n"
+                    f"  - Hash anterior: `{change.get('hash_old') or 'N/A'}`\n"
+                    f"  - Hash nuevo: `{change.get('hash_new') or 'N/A'}`",
+                ]
+                content_parts.append('\n'.join(change_section))
+        
+            context_content = '\n'.join(content_parts)
+    
+    return {
+        'id': context_id,
+        'project_id': project_id,
+        'project_name': project_name,
+        'task_description': task_description,
+        'priority': priority,
+        'content': context_content,
+        'token_count': estimate_tokens(context_content),
+    }, file_references
 
-| Tipo | Cantidad | Descripción |
-|------|----------|-------------|
-"""
-    
-    changes = analysis.get('changes', {})
-    if 'added' in changes:
-        content += f"| **Nuevos archivos** | {changes['added']} | Filas nuevas desde última versión |\n"
-    if 'removed' in changes:
-        content += f"| **Archivos eliminados** | {changes['removed']} | Archivos ausentes en esta versión |\n"
-    
-    ### Historial de Escaneos
-content += """
 
-### Historial de escaneos
-
-| Fecha | Archivo analizado | Hash anterior | Hash actual | Acción |
-|-------|-------------------|---------------|-------------|--------|
-"""
+def search_contexts(
+    project_id: int,
+    query: str,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Buscar contextos relevantes por descripción de tarea.
     
-    # Obtener historial de cambios desde DB
-    from storage.database import get_connection, get_project_analyses
+    Args:
+        project_id: ID del proyecto
+        query: Texto de búsqueda
+        limit: Número máximo de resultados
     
+    Returns:
+        Lista de contextos ordenados por relevancia
+    """
     conn = get_connection()
     cursor = conn.cursor()
     
-    # Buscar análisis previos para este proyecto
     cursor.execute("""
-        SELECT * FROM project_files WHERE project_id = ? 
-        ORDER BY file_hash
-    """, (project_id,))
+        SELECT c.id, c.project_id, c.task_description, c.content, c.priority, 
+               COUNT(cf.id) as file_count, COALESCE(AVG(cf.relevance_score), 0) as avg_relevance
+        FROM contexts c
+        LEFT JOIN context_files cf ON c.id = cf.context_id
+        WHERE c.project_id = ? AND (c.task_description LIKE ? OR c.content LIKE ?)
+        ORDER BY CASE WHEN avg_relevance IS NOT NULL THEN avg_relevance ELSE 0 END DESC, 
+               created_at DESC
+        LIMIT ?
+    """, (project_id, f'%{query}%', f'%{query}%', limit))
     
-    rows = cursor.fetchall()
+    results = cursor.fetchall()
+    conn.close()
     
-    if rows:
-        for i, row in enumerate(rows[:10], 1):
-            content += f"| {row['scan_started_at']} | {row['file_path']} | `{row['file_hash']}` | - | Detectado |\n"
-    else:
-        content += "| Sin historial disponible | \n"
+    contexts = []
+    for row in results:
+        context = {
+            'id': row[0],
+            'project_id': row[1],
+            'task_description': row[2],
+            'priority': row[3] if len(row) > 3 else 1,
+            'content_preview': row[4][:500] + "..." if len(row) > 4 else "",
+            'file_count': row[5] if len(row) > 5 else 0,
+            'avg_relevance': row[6] if len(row) > 6 else 0.0
+        }
+        contexts.append(context)
+    
+    return contexts
+
+
+def get_context_with_references(
+    context_id: int,
+) -> Optional[Dict[str, Any]]:
+    """Obtener contexto completo con referencias a archivos."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    
+    # Obtener contexto base
+    cursor.execute("""
+        SELECT * FROM contexts WHERE id = ?
+    """, (context_id,))
+    
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        return None
+    
+    content = row[0]  # content es el 2do campo en schema de contextos
+    project_id = row[1]
+    task_description = row[3]
+    priority = row[4] if len(row) > 4 else 1
+    created_at = row[5] if len(row) > 5 else ""
+    hash_blob = row[6] if len(row) > 6 else b""
     
     conn.close()
     
-    ### Estado de archivos críticos
-content += """
-
-### Archivos críticos en inventario
-
-| Ruta | Hash | Estado |
-|------|------|--------|
-"""
-    
-    files = analysis.get('inventory', [])[:5]  # Solo primeros 5
-    
-    for f in files:
-        status = "Normal" if not f.get('is_excluded') else "Excluido"
-        content += f"| `{f['file_path']}` | `{f['file_hash'][:16]}...` | {status} |\n"
-    
-    content += """
-
----
-
-## 3. Notas Operacionales
-
-- **Monitoreo continuo**: PCM mantiene inventario persistente para detección incremental de cambios.
-- **Alertas potenciales**: Cambios significativos pueden indicar:
-  - Nuevo código agregado
-  - Configuración modificada
-  - Archivos eliminados (posible derrama o limpieza)
-
----
-
-*Último estado reportado por PCM v0.1. Fecha: {datetime.now().isoformat()}*
-"""
-    
-    output.write_text(content, encoding='utf-8')
+    return {
+        'id': context_id,
+        'project_id': project_id,
+        'task_description': task_description,
+        'priority': priority,
+        'content': content,
+        'created_at': created_at,
+        'token_count': len(content) // 4,
+    }
 
 
-def generate_codebase_map(
+# ============================================================================
+# GESTIÓN DE CAMBIOS RELEVANTES V0.2
+# ============================================================================
+
+def get_file_changes(
     project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output: Path,
-    data_base: str
-) -> None:
-    """Generar CODEBASE_MAP.md"""
+    keywords: Optional[Set[str]] = None,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Obtener cambios relevantes para una tarea.
     
-    content = f"""# Mapa del Código Base: {project_name}
-
-**ID de proyecto:** `{project_id}`  
-**Ruta raíz:** `{root_path}`  
-**Fecha del mapa:** {datetime.now().isoformat()}  
-
----
-
-## 1. Resumen Topológico
-
-### Jerarquía general
-```
-{MARKER} - Visualización simplificada de estructura
-{MARKER} - Basado en análisis recursivo desde punto raíz
-
-```code/{project_name}/
-├── config/               (archivos de configuración)
-├── src/                  (código fuente principal)
-├── tests/                (pruebas)
-├── docs/                 (documentación)
-├── scripts/              (scripts y utilidades)
-└── data/                 (datos o archivos externos)
-```
-
-### Directorios comunes detectados
-"""
+    Args:
+        project_id: ID del proyecto
+        keywords: Palabras clave de la tarea
+        limit: Número máximo de cambios
     
-    # Detectar directorios presentes
-    from scanner.scan import get_files_to_analyze
-    from pathlib import Path
+    Returns:
+        Lista de dicts con información sobre los cambios
+    """
+    conn = get_connection()
+    cursor = conn.cursor()
     
-    files = get_files_to_analyze(Path(root_path))
+    # Filtrar por palabras clave si se proporcionan
+    where_conditions = []
+    if keywords:
+        placeholders = ','.join('?' * len(keywords))
+        where_conditions.append(f"task_keywords LIKE '{json.dumps(list(keywords))}'")
     
-    dirs = set()
-    for f in files:
-        if f.is_dir():
-            try:
-                rel = f.relative_to(Path(root_path))
-                dir_part = str(rel).split()[0]
-                dirs.add(dir_part)
-            except ValueError:
-                pass
+    query = f"""
+        SELECT fc.*, pf.file_path, pl.language
+        FROM file_changes fc
+        JOIN project_files pf ON pf.file_hash = pf.file_path
+        LEFT JOIN project_analysis pl ON pl.file_hash = pf.file_hash
+        WHERE fc.project_id = ? {', '.join(where_conditions) if where_conditions else ''}
+        ORDER BY fc.created_at DESC
+        LIMIT ?
+    """
     
-    common_dirs = ['src', 'config', 'docs', 'tests', 'scripts', 'data']
+    query_params = [project_id] + (keywords or []) + [limit]
     
-    for d in dirs:
-        content += f"- {d}/\n"
+    cursor.execute(query, query_params)
+    rows = cursor.fetchall()
+    conn.close()
     
-    ### Análisis por tipo de archivo
-content += """
-
-### Distribución por tipo de archivo
-
-| Tipo | Contador | Porcentaje estimado |
-|------|----------|---------------------|
-"""
+    changes = []
+    for row in rows:
+        change = {
+            'id': row[0],
+            'project_id': row[1],
+            'file_path': row[2] if len(row) > 2 else None,
+            'action': row[3],  # added/modified/removed
+            'hash_old': row[4],
+            'hash_new': row[5],
+            'language': row[6] if len(row) > 6 else None
+        }
+        changes.append(change)
     
-    # Estimar distribución
-    total = len(files) if files else 1
+    return changes
+
+
+# ============================================================================
+# EXPORTACIÓN V0.2
+# ============================================================================
+
+def generate_markdown_export(
+    contexts: List[Dict[str, Any]],
+    project_name: Optional[str] = None,
+) -> str:
+    """
+    Generar exportación Markdown de múltiples contextos.
     
-    py_files = sum(1 for f in files if f.suffix.lower() == '.py')
-    js_files = sum(1 for f in files if f.suffix.lower() in ('.js', '.ts'))
-    json_files = sum(1 for f in files if f.suffix.lower() in ('.json', '.yaml', '.yml'))
-    md_files = sum(1 for f in files if f.suffix.lower() == '.md')
+    Args:
+        contexts: Lista de contextos a exportar
+        project_name: Nombre del proyecto (opcional para header)
     
-    content += f"| `.py` | {py_files or 0} | ~{100*py_files/total:.1f}% |\n"
-    content += f"| `.js/.ts` | {js_files or 0} | ~{100*js_files/total:.1f}% |\n"
-    content += f"| `.json/.yaml` | {json_files or 0} | ~{100*json_files/total:.1f}% |\n"
-    content += f"| `.md` | {md_files or 0} | ~{100*md_files/total:.1f}% |\n"
+    Returns:
+        String Markdown completo
+    """
+    if not contexts:
+        return "# No hay contextos para exportar\n"
     
-    content += """
-
----
-
-## 2. Análisis de Riesgos (Basado en Estructura)
-
-### Archivos sensibles identificables
-```
-{MARKER} - No se escaneó el contenido para proteger secretos
-{MARKER} - Exclusión automática de .env, __pycache__, binarios
-"""
+    md_lines = [
+        f"# Paquete de Contextos PCM v0.2",
+        "",
+        f"**Proyecto:** {project_name or 'Varios'}",
+        f"**Generado:** {datetime.now().isoformat()}",
+        "",
+        "---",
+        "",
+    ]
     
-    ### Puntos de atención por tipo
-content += """
-
-| Tipo de archivo | Riesgo percibido | Mitigación recomendada |
-|-----------------|------------------|------------------------|
-| `.env` | Altos (credenciales) | PCM lo excluye automáticamente |
-| `requirements.txt` | Medianos (dependencias) | Revisar versiones |
-| `package.json` | Medianas (dep. prod.) | Verificar licenciamiento |
-"""
-    
-    ### Resumen de cobertura
-content += """
-
-## 3. Cobertura del Análisis PCM
-
-- **Archivos analizados**: `analysis['total_files']` archivos revisados por contenido y hash.
-- **Inclusión en inventario**: Solo archivos leídos exitosamente sin errores de permisos.
-- **Detectores de cambio**: Hashes SHA-256 permiten detección precisa de modificaciones.
-
----
-
-*Generado automáticamente por PCM v0.1. No contiene inferencias no verificadas.*
-"""
-    
-    output.write_text(content, encoding='utf-8')
-
-
-def generate_architecture_md(
-    project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output: Path
-) -> None:
-    """Generar architecture.md (simplificado para v0.1)"""
-    
-    content = f"""# Arquitectura del Proyecto: {project_name}
-
-**ID:** `{project_id}`  
-**Ruta:** `{root_path}`  
-
----
-
-## 1. Modelo Arquitectónico Detectado
-
-### Patrón de directorios típico
-```{MARKER} - Deducido de estructura visible
-{MARKER} - No exhaustivo (solo análisis superficial)
-
-```code/{project_name}/src/pcm/src/
-├── core/              # Lógica principal
-├── scanner/           # Análisis de proyectos
-├── storage/           # Persistencia SQLite
-├── context/           # Generación de docs
-└── cli/               # Interfaz de comandos
-
-```code/{project_name}/projects/
-├── project-1/         # Proyecto 1
-├── project-2/         # Proyecto 2
-└── ...
-
-## 2. Tecnologías Detectables (Detectadas por archivos de configuración)
-
-### Stack comúnmente detectado
-| Tecnología | Indicador detectado | Status |
-|------------|---------------------|--------|
-"""
-    
-    frameworks = analysis.get('frameworks', [])
-    
-    if not frameworks:
-        content += f"\"Sin frameworks explícitamente detectados en configuración visible\"\n"
-    else:
-        for fw in frameworks[:5]:  # Limitar a primeros 5
-            content += f"| {fw} | Archivo config asociado (package.json, pom.xml, etc.) | Detectado |\n"
-    
-    content += """
-
----
-
-*Arquitectura documentada por análisis estático de PCM v0.1.*
-"""
-    
-    output.write_text(content, encoding='utf-8')
-
-
-def generate_dependencies_md(
-    project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output: Path
-) -> None:
-    """Generar dependencies.md"""
-    
-    content = f"""# Dependencias Detectadas: {project_name}
-
-**ID:** `{project_id}`  
-**Ruta:** `{root_path}`  
-
----
-
-## 1. Método de Detección
-
-PCM detecta dependencias mediante análisis estatico de archivos de configuración comunes:
-
-- **Python**: `requirements.txt`, `pyproject.toml`
-- **JavaScript/TypeScript**: `package.json` (dependencies field)
-- **Java**: `pom.xml` (dependencies), `build.gradle`
-- **.NET**: `.csproj`
-- **Go**: `go.mod`
-- **Rust**: `Cargo.toml`
-
-## 2. Dependencias Identificables
-
-```{MARKER} - Lista incompleta (depende de archivos visibles)
-{MARKER} - No se ejecuta código para extraer metadatos dinámicos
-"""
-    
-    # Obtener frameworks desde análisis
-    frameworks = analysis.get('frameworks', [])
-    
-    if not frameworks:
-        content += f"\"Ninguna dependencia explícitamente detectada\"\n\n"
-    else:
-        content += """\n## 3. Frameworks/Dependencias Detectados
-
-| Dependencia | Tipo | Fuente de detección |
-|-------------|------|---------------------|"""
-    
-    for fw in frameworks[:5]:  # Limitar
-        source = "package.json" if 'javascript' in fw.lower() else \
-                 "requirements.txt/pom.xml" if any(x in fw.lower() for x in ['flask', 'django', 'maven']) else "config file"
+    for idx, ctx in enumerate(contexts):
+        md_lines.extend([
+            f"## Contexto {idx + 1}: {ctx.get('task_description', 'Sin descripción')} {ctx.get('priority', 'N/A')}/5",
+            "",
+            f"**Proyecto:** {ctx.get('project_name', 'N/A')}",
+            f"**ID de contexto:** {ctx.get('id', 'N/A')}",
+            f"**Tokens estimado:** ~{ctx.get('token_count', 0)}",
+            "",
+        ])
         
-        content += f"| {fw} | Framework/Tooling | {source} |\n"
+        content = ctx.get('content', '')
+        md_lines.append(content)
+        
+        md_lines.extend([
+            "---",
+            "",
+        ])
     
-    content += """
+    return '\n'.join(md_lines)
 
-## 4. Notas de Seguridad
 
-- **Secrets**: No se escaneó contenido de archivos como `.env`
-- **Licenciamiento**: No verificado (requerir herramienta especializadas)
-- **Versiones específicas**: No extraídas (solo nombres de paquetes detectados)
-
----
-
-*Documento generado por PCM v0.1 - Análisis estático sin ejecución.*
-"""
+def generate_json_export(
+    contexts: List[Dict[str, Any]],
+) -> str:
+    """
+    Generar exportación JSON de múltiples contextos.
     
-    output.write_text(content, encoding='utf-8')
-
-
-def generate_known_issues_md(
-    project_id: int,
-    project_name: str,
-    root_path: str,
-    analysis: Dict[str, Any],
-    output: Path
-) -> None:
-    """Generar known_issues.md"""
+    Args:
+        contexts: Lista de contextos a exportar
     
-    content = f"""# Conocidas Limitaciones: {project_name}
-
-**ID:** `{project_id}`  
-**Ruta:** `{root_path}`  
-
----
-
-## 1. Limitaciones Técnicas de PCM v0.1
-
-### Análisis por contenido
-```{MARKER} - No ejecuta código encontrado (seguridad)
-{MARKER} - Hashes calculados solo sobre archivos legibles
-"""
+    Returns:
+        String JSON válido
+    """
+    import json
     
-    ### Limitaciones específicas
-content += """
-| Límite | Descripción | Impacto |
-|--------|-------------|---------|
-| Detección de dependencias | Solo por nombres en config files | Perdedor si package.json incompleto |
-| Análisis incremental | Comparación simple de hashes | No detecta cambios de contenido sin hash |
-| Estructura | Visualización simplificada | No detecta dependencias indirectas (dependencia transiva) |
-| Lenguajes | Basados en extensión | False positivos en binarios con extensión .py |
-
-### Seguridad vs. Análisis
-```{MARKER} - Protecciones de seguridad previenen lectura total
-{MARKER} - Exclusiones son conservadoras para evitar fallos y secretos
-"""
+    export_data = {
+        'exported_at': datetime.now().isoformat(),
+        'contexts': []
+    }
     
-    ### Resumen final
-content += """
-
-## 2. Recomendaciones para Mejora Futura v0.2+
-
-- Implementar análisis basado en tokens sin leer todo el archivo
-- Detectar dependencias por contenido de archivos binarios/JSON
-- Verificar hashes previos en cada análisis incremental
-
----
-
-*Limitaciones documentadas por PCM v0.1 (no son deducciones).*
-"""
+    for ctx in contexts:
+        export_data['contexts'].append({
+            'id': ctx.get('id'),
+            'project_id': ctx.get('project_id'),
+            'task_description': ctx.get('task_description'),
+            'priority': ctx.get('priority'),
+            'content_preview': ctx.get('content', '')[:5000],
+            'token_count': ctx.get('token_count', 0),
+        })
     
-    output.write_text(content, encoding='utf-8')
+    return json.dumps(export_data, indent=2)
 
 
-# Exports
-__all__ = [
-    'generate_context',
-    'generate_project_status',
-    'generate_codebase_map',
-    'generate_architecture_md',
-    'generate_dependencies_md',
-    'generate_known_issues_md',
-]
+if __name__ == '__main__':
+    # Test básico de contextualización v0.2
+    print("PCM Context Manager v0.2 - Módulo cargado correctamente")

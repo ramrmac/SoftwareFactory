@@ -1,10 +1,11 @@
-"""PCM Core - Project Context Manager v0.1"""
+"""PCM Core - Project Context Manager v0.1 with v0.2 extensions."""
 import sys
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Set
 from datetime import datetime
+import hashlib
 
-# ✅ CORRECCIÓN: Ruta Windows funcional
+# Añadir camino al PYTHONPATH
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from storage.database import (
@@ -12,6 +13,9 @@ from storage.database import (
     list_projects,
     get_project,
     remove_project,
+    create_task_context,
+    get_task_context,
+    list_task_contexts,
 )
 from scanner.scan import analyze_project
 
