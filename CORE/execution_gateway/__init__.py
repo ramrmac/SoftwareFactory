@@ -200,7 +200,7 @@ class PiOllamaExecutionAdapter(AgentExecutionAdapter):
         """Parámetros del modelo declarados (NO INVENTAR)."""
         # Declarado: consultar Ollama API real para límites v0.1→v0.2 API compatible
         return {
-            "max_memory": 4GB if self.model.startswith("pi:v") else None,
+            "max_memory": 4096 if self.model.startswith("pi:v") else None,
             "supported_formats": ["python", "javascript", "cpp", "java"],
             "context_limit": 8192,  # Declarado - consultar API v0.2
         }
