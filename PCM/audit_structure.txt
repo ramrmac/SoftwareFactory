@@ -1,0 +1,16 @@
+# Estructura PCM v0.1 Detectada
+
+## Archivos Principales
+- PCM/cli.py - CLI principal (no importada por src/)
+- PCM/core/__init__.py - Lógica core principal
+- PCM/src/pcm/core/__init__.py - Duplicado de core
+- PCM/storage/database.py - DB con funciones no exportadas correctamente
+- PCM/src/pcm/storage/database.py - Versión duplicada incorrecta
+- PCM/src/pcm/scanner/scan.py - Scanner funcional
+
+## Datos
+- PCM/DATA/projects/proyecto-python/main.py
+- PCM/DATA/test_projects/proyecto-1/main.py
+
+## Configuración
+- PCM/DOCUMENTATION.md - Docs de especificación
