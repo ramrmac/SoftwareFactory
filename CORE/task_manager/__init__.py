@@ -1,6 +1,7 @@
 """Task Manager - Gestor central de tareas SoftwareFactory v0.2."""
 
 from dataclasses import dataclass
+from typing import Dict, Any, List, Optional
 
 # Importar persistencia para Task Manager (independiente de PCM db como SoftwareFactory)
 from CORE.persistence import ConnectionPool
@@ -19,6 +20,14 @@ TASK_STATES = [
     "failed",           # Fallida (no completada sin resultado) v0.1 API compatible
     "cancelled"         # Cancelada manualmente v0.2
 ]
+
+# Estados de validación v0.2 (separados de estados de tarea)
+VALIDATION_STATES = [
+    "pending_validation",           # Esperando ejecución
+    "validation_running",           # En proceso de validación
+    "validation_passed",            # Validado con éxito
+    "validation_failed",            # Validado fallido
+    "needs_human_review"            # Requiere revisión humana
 
 
 @dataclass
@@ -95,6 +104,8 @@ class TaskManager:
                     end_date TIMESTAMP DEFAULT NULL,
                     is_complete BOOLEAN DEFAULT 0,
                     has_results BOOLEAN DEFAULT 0,
+                    validation_state TEXT DEFAULT 'pending_validation' CHECK(validation_state IN ('pending_validation', 'validation_running', 'validation_passed', 'validation_failed', 'needs_human_review')),
+                    requires_human_approval BOOLEAN DEFAULT 0 CHECK(requires_human_approval IN (0, 1)),
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
@@ -112,7 +123,8 @@ class TaskManager:
                     status TEXT DEFAULT NULL,
                     started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     ended_at TIMESTAMP DEFAULT NULL,
-                    result_details TEXT DEFAULT NULL
+                    result_details TEXT DEFAULT NULL,
+                    validation_type TEXT DEFAULT NULL
                 )
             """)
             
@@ -395,7 +407,7 @@ class TaskManager:
         priority: int = 3,
         status: str = "pending"
     ) -> bool:
-        """Establecer criterio de aceptación (AC) para tarea (Regla #6 v0.2)."""
+        """Establecer criterio de aceptación AC para tarea (Regla #6 v0.2 API COMPATIBLE)."""
         
         try:
             conn = ConnectionPool(self.db_path).get_connection()
@@ -412,6 +424,9 @@ class TaskManager:
             if status not in valid_statuses:
                 raise ValueError(f"Estado AC inválido")
             
+            # Establecer requires_human_approval si el criterio menciona validación humana
+            requires_approval = 1 if "human_review" in description.lower() else 0
+            
             cursor.execute("""
                 INSERT INTO task_criteria 
                 (task_id, description, priority, status)
@@ -420,7 +435,7 @@ class TaskManager:
             
             conn.commit()
             
-            # Registrar historial v0.2
+            # Registrar historial v0.2 API COMPATIBLE
             self._record_history(
                 task_id, 
                 "criteria_added", 
@@ -434,47 +449,99 @@ class TaskManager:
             print(f"Error establecer criterio: {e}")
             return False
     
-    def assign_agent(self, task_id: int, agent_id: int) -> bool:
-        """Asignar tarea a agente (Regla #8: NO EJECUTAR AGENTES)."""
+    def check_acceptance_criteria_complete(self, task_id: int) -> bool:
+        """
+        Verificar si todos los criterios de aceptación están verificados (Regla #6 v0.2).
         
+        Devuelve True solo si TODOS los criterios cumplen su estado 'verified'.
+        """
         try:
             conn = ConnectionPool(self.db_path).get_connection()
             cursor = conn.cursor()
             
-            # Validar tarea existe (Regla #1 v0.1 API compatible)
-            cursor.execute("SELECT id FROM tasks WHERE id = ?", (task_id,))
+            # Obtener todos los criterios de esta tarea
+            cursor.execute("""
+                SELECT id, status FROM task_criteria WHERE task_id=? ORDER BY priority DESC
+            """, (task_id,))
+            criteria = cursor.fetchall()
+            
+            if not criteria:
+                return True  # Sin criterios = criterio cumplido
+            
+            # Todos deben estar en estado 'verified' para considerarse completados v0.2 API COMPATIBLE
+            all_verified = all(c[1] == 'verified' for c in criteria)
+            
+            conn.close()
+            return all_verified
+            
+        except Exception as e:
+            print(f"Error verificando criterios: {e}")
+            return False
+    
+    def can_mark_as_completed(self, task_id: int) -> bool:
+        """
+        Determinar si tarea puede marcarse como completed (Regla #8 - NO INVENTAR reglas).
+        
+        Reglas de completación v0.2 API COMPATIBLE:
+        1. Tarea tiene resultado (has_results=1)
+        2. Estado de validación es 'validation_passed' o 'needs_human_review'
+        3. Todos los criterios de aceptación están verificados (si existen)
+        """
+        try:
+            conn = ConnectionPool(self.db_path).get_connection()
+            cursor = conn.cursor()
+            
+            # Obtener estado actual de la tarea
+            cursor.execute("""
+                SELECT has_results, validation_state, requires_human_approval
+                FROM tasks WHERE id=?
+            """, (task_id,))
             row = cursor.fetchone()
             
-            if not row:
+            has_results = bool(row[0])
+            validation_state = str(row[1])
+            human_approved = int(row[2])
+            
+            # Regla de validación: Tarea NO puede completarse sin validación v0.2
+            # 1. Debe tener resultados (has_results=1)
+            if not has_results:
+                conn.close()
                 return False
             
-            cursor.execute("""
-                UPDATE tasks SET assigned_agent_id=? WHERE id=?
-            """, (agent_id, task_id))
+            # 2. Estado de validación debe permitir completación v0.2
+            allowed_validation_states = ['validation_passed', 'needs_human_review']
+            if validation_state not in allowed_validation_states:
+                conn.close()
+                return False
             
-            conn.commit()
+            # 3. Si requiere human_approval y no fue aprobado, NO puede completarse
+            requires_approval = human_approved == 1
+            if requires_approval:
+                # Tareas con validación pendiente requieren aprobación humana v0.2
+                conn.close()
+                return False
             
-            # Registrar historial v0.2
-            self._record_history(
-                task_id, 
-                "agent_assigned", 
-                f"Asignada a agente {agent_id}", 
-                None
-            )
+            # Comprobar criterios de aceptación v0.2 API COMPATIBLE
+            criteria_complete = self.check_acceptance_criteria_complete(task_id)
+            if not criteria_complete:
+                conn.close()
+                return False
             
+            conn.close()
             return True
             
         except Exception as e:
-            print(f"Error asignar agente: {e}")
+            print(f"Error verificando completación: {e}")
             return False
     
     def record_result(
         self,
         task_id: int,
         success: bool,
-        result_details: str = None
+        result_details: str = None,
+        validation_state: str = "pending_validation"
     ) -> Optional[Dict[str, Any]]:
-        """Registrar resultado de tarea (Regla #5 v0.1 API compatible)."""
+        """Registrar resultado de tarea con estado de validación (v0.2 API COMPATIBLE)."""
         
         try:
             conn = ConnectionPool(self.db_path).get_connection()
@@ -491,22 +558,22 @@ class TaskManager:
             
             cursor.execute("""
                 UPDATE tasks 
-                SET has_results=?, end_date=datetime('now')
+                SET has_results=?, end_date=datetime('now'), validation_state=?
                 WHERE id=?
-            """, (success_str, task_id))
+            """, (success_str, validation_state, task_id))
             
             conn.commit()
             
-            # Registrar historial v0.2
+            # Registrar historial v0.2 API COMPATIBLE
             self._record_history(
                 task_id, 
                 "result_recorded", 
-                f"Resultado: {'Exitosa' if success else 'Fallida'}", 
+                f"Resultado: {'Exitosa' if success else 'Fallida'}, Estado validación: {validation_state}", 
                 None
             )
             
             cursor.execute("""
-                SELECT id, title, state, is_complete, has_results
+                SELECT id, title, state, is_complete, has_results, validation_state, requires_human_approval
                 FROM tasks WHERE id=?
             """, (task_id,))
             row = cursor.fetchone()
@@ -516,7 +583,9 @@ class TaskManager:
                 'title': row[1],
                 'state': row[2],
                 'is_complete': bool(row[3]),
-                'has_results': bool(row[4])
+                'has_results': bool(row[4]),
+                'validation_state': str(row[5]),
+                'requires_human_approval': int(row[6])
             }
         except Exception as e:
             print(f"Error registrar resultado: {e}")
@@ -539,7 +608,7 @@ class TaskManager:
             print(f"Error registrar historial: {e}")
     
     def change_state(self, task_id: int, new_state: str, user_or_agent: Optional[str] = None) -> bool:
-        """Cambiar estado de tarea (v0.2 API compatible)."""
+        """Cambiar estado de tarea (v0.2 API COMPATIBLE)."""
         
         if new_state not in TASK_STATES:
             raise ValueError(f"Estado inválido: {new_state}. Usar {TASK_STATES}")
@@ -620,23 +689,3 @@ class TaskManager:
         except Exception as e:
             print(f"Error get_subtasks: {e}")
             return []
-
-
-def create_task_v0_2(
-    project_id: int,
-    title: str,
-    description: str = None,
-    priority: int = 5,
-    state: str = "pending"
-) -> Optional[Dict[str, Any]]:
-    """Crear tarea v0.1 API compatible (retorna dict o None)."""
-    manager = TaskManager()
-    task = manager.create_task(project_id=project_id, title=title, description=description, 
-                              priority=priority, state=state)
-    return {'id': task.id if task else -1, 'title': task.title if task else None} if task else None
-
-
-def list_tasks_v0_2() -> List[Dict[str, Any]]:
-    """Listar todas tareas v0.1→v0.2 API compatible."""
-    manager = TaskManager()
-    return manager.list_all_tasks()
