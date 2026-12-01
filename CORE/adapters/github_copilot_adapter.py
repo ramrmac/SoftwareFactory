@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple, Union
 from dataclasses import dataclass
 
+# Global db_path for agents (v0.2 API compatible)
+db_path = "DATA/agents.db"
+
 
 @dataclass
 class GitHubCopilotAgentCapabilities:

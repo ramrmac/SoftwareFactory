@@ -2,7 +2,10 @@
 
 import json
 from pathlib import Path
+from typing import Dict, Any, List, Optional
 from CORE.persistence import ConnectionPool
+
+db_path = "DATA/agents.db"  # Global db path for agents v0.2
 
 # Adaptadores de agentes declarados (no inventar APIs ni capacidades)
 from CORE.adapters.pi_adapter import PiOllamaAgent, register_pi_agent as register_pi

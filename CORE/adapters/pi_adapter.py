@@ -9,6 +9,9 @@ from datetime import datetime
 # Patrón de exclusión para PI (compatibilidad PCM v0.1)
 EXCLUDE_PATTERNS_PI = ['.git', '.svn', 'PCM/', '*.log', '*.tmp']
 
+# Global db_path for agents (v0.2 API compatible)
+db_path = "DATA/agents.db"
+
 
 @dataclass
 class PiAgentCapabilities:
