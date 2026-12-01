@@ -1,9 +1,12 @@
 """Project Manager - Gestión de proyectos independientes de PCM."""
 
 import os
+import json
+import fnmatch
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Any
 from datetime import datetime
+
 
 # Patrón de exclusión por tipo de archivo
 EXCLUDE_PATTERNS = [
@@ -105,22 +108,58 @@ class ProjectManager:
             conn.close()
     
     def _scan_project_for_inventory(self, root_path: Path, project_id: int):
-        """Escanear proyecto para generar inventario inicial."""
+        """Escanear proyecto para generar inventario inicial.
+        
+        Este método NO crea ni cierra conexiones - esas operaciones
+        pertenecen a register_project(). Devuelve una lista de diccionarios
+        con información del proyecto e inventario local.
+        """
         
         inventory = []
-        # Inicializar exclusiones correctamente (corregir defecto de auto-consulta)
-        excluded_dirs = set(EXCLUDE_PATTERNS)
+        
+        # Filtrar directorios excluidos EXACTAMENTE (por nombre)
+        excluded_dirs_exact = {
+            '.git', '.svn', '.hg', '__pycache__', 'node_modules',
+            '.idea', '.vscode'
+        }
+        
+        def should_exclude_file(filename: str) -> bool:
+            """Determinar si un archivo debe ser excluido.
+            
+            Reglas:
+                - .git, .svn, .hg, __pycache__, node_modules, .idea, .vscode: exact match
+                - .env, Thumbs.db, desktop.ini: exact match
+                - *.log, *.tmp, *.swp, *.pyc: glob pattern match using fnmatch
+            """
+            # Check exact directory exclusions
+            if filename in excluded_dirs_exact:
+                return True
+            
+            # Check exact file exclusions (files that are NOT directories)
+            exclude_files_exact = {'.DS_Store', '.gitignore'}
+            if filename in exclude_files_exact:
+                return True
+            
+            # Check glob patterns using fnmatch for proper pattern matching
+            exclude_patterns_glob = ['*.log', '*.tmp', '*.swp', '*.pyc']
+            for pattern in exclude_patterns_glob:
+                if fnmatch.fnmatch(filename, pattern):
+                    return True
+            
+            return False
         
         try:
             total_files = 0
             total_bytes = 0
             
             for root, dirs, files in os.walk(root_path):
-                # Filtrar directorios excluidos (usar patrones completos desde EXCLUDE_PATTERNS)
-                excluded_dirs_list = [d + '/' for d in excluded_dirs if not d.startswith('/')]
-                dirs[:] = [d for d in dirs if not any(excluded in (f"/{d}/", f"/{d}\\") for excluded in excluded_dirs_list)]
+                # Filtrar directorios excluidos EXACTAMENTE (por nombre)
+                dirs[:] = [d for d in dirs if d not in excluded_dirs_exact]
                 
-                for file in files:
+                # Filtrar archivos usando función de exclusión
+                files_to_process = [f for f in files if not should_exclude_file(f)]
+                
+                for file in files_to_process:
                     full_path = Path(root) / file
                     
                     # Skip symlinks si existen
@@ -149,8 +188,69 @@ class ProjectManager:
                             
                     except (IOError, PermissionError):
                         pass
-                
+            
             total_files = len(inventory)
-                
+            
         finally:
-            conn.close()
+            # No conn.close() - connection belongs to register_project()
+            pass
+    
+    def _detect_language(self, file_path: str) -> str:
+        """Determinar lenguaje de programación por extensión del archivo.
+        
+        Extensiones soportadas:
+            Python (.py)
+            JavaScript (.js, .mjs)
+            TypeScript (.ts)
+            Java (.java)
+            C/C++ (.c, .cpp, .hpp)
+            C# (.cs)
+            Rust (.rs)
+            Go (.go)
+            Ruby (.rb)
+            PHP (.php)
+            Shell/Bash (.sh, .bash)
+            SQL (.sql)
+            HTML (.html)
+            CSS (.css)
+            XML (.xml, .json)
+            Markdown (.md)
+        
+        Fallback: 'unknown'
+        """
+        try:
+            path = Path(file_path)
+            suffix = path.suffix.lower()
+            # Mapeo de extensiones a lenguajes
+            language_map = {
+                '.py': 'python',
+                '.js': 'javascript', 
+                '.mjs': 'javascript',
+                '.ts': 'typescript',
+                '.java': 'java',
+                '.c': 'cpp',
+                '.cpp': 'cpp',
+                '.hpp': 'cpp',
+                '.cs': 'csharp',
+                '.rs': 'rust',
+                '.go': 'golang',
+                '.rb': 'ruby',
+                '.php': 'php',
+                '.sh': 'shell',
+                '.bash': 'shell',
+                '.sql': 'sql',
+                '.html': 'html',
+                '.css': 'css',
+                '.xml': 'xml',
+                '.json': 'json',
+                '.md': 'markdown'
+            }
+            return language_map.get(suffix, 'unknown')
+        except Exception:
+            return 'unknown'
+
+
+if __name__ == "__main__":
+    # Test mode
+    pm = ProjectManager(db_path="DATA/softwarefactory.db")
+    print("ProjectManager initialized successfully")

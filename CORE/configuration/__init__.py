@@ -32,18 +32,14 @@ class AppConfig:
         
         # Compatibilidad legacy: aceptar tanto 'app_name' como 'name'
         if 'app_name' in data:
-            name_value = data['app_name']
+            # Eliminar 'name' para normalizar a la clave canónica
+            data.pop('name', None)
         elif 'name' in data:
-            name_value = data['name']
+            data['app_name'] = data.pop('name')  # Legacy: convertir name a app_name
         else:
             raise KeyError("JSON debe contener 'app_name' o 'name'")
         
-        return cls(
-            app_name=name_value,
-            version=data.get('version', cls.app_name),
-            log_level=data.get('log_level', cls.log_level),
-            database_path=data.get('database_path', cls.database_path),
-            enable_caching=data.get('enable_caching', cls.enable_caching)
+        return cls(**data)
     
     def to_json(self, path: Optional[str] = None) -> str:
         """Guardar configuración como JSON."""
