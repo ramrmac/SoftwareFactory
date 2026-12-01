@@ -95,7 +95,9 @@ class DashboardUI:
         agents_count = len(self.agents_data)
         active_tasks = len([t for t in self.tasks_data if 'EXECUTING' in str(t.get('state', '')).upper()])
         
-        print(f"{"Proyectos: " + str(projects_count):40} | {"Agentes: " + str(agents_count):25} |")
+        proyectos_str = "Proyectos: " + str(projects_count)
+        agentes_str = "Agentes: " + str(agents_count)
+        print(f'{proyectos_str:<40} | {agentes_str:<25} |')
         print(f"  Tareas Activas: {active_tasks} | Logs Ejecución: {len(self.executions_log)}\n")
         
         # PROYECTOS v0.1 API compatible (NO INVENTAR funcionalidades)

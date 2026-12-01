@@ -1,0 +1,7 @@
+{
+  "name": "SoftwareFactory",
+  "version": "0.1.0",
+  "log_level": "INFO",
+  "database_path": "DATA/softwarefactory.db",
+  "enable_caching": true
+}

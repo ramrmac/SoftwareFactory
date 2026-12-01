@@ -27,7 +27,8 @@ VALIDATION_STATES = [
     "validation_running",           # En proceso de validación
     "validation_passed",            # Validado con éxito
     "validation_failed",            # Validado fallido
-    "needs_human_review"            # Requiere revisión humana
+    "needs_human_review"             # Requiere revisión humana
+]
 
 
 @dataclass
