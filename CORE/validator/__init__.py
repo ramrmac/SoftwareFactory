@@ -96,7 +96,11 @@ class ValidationConfiguration:
     validation_type: str = "default"              # Tipo validación predeterminada
     required_validations: List[str] = field(default_factory=list)  # Validaciones obligatorias
     allowed_states: List[ValidationState] = field(
-        default_factory=list
+        default_factory=lambda: [
+            ValidationState.VALIDATION_PASSED,
+            ValidationState.NEEDS_HUMAN_REVIEW,
+            ValidationState.VALIDATION_FAILED,
+        ]
     )
     
     def __post_init__(self):

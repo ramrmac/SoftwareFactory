@@ -108,15 +108,17 @@ class ProjectManager:
         """Escanear proyecto para generar inventario inicial."""
         
         inventory = []
-        excluded_dirs = set(EXCLUDE_PATTERNS) + {f"{dir}/" for dir in excluded_dirs}
+        # Inicializar exclusiones correctamente (corregir defecto de auto-consulta)
+        excluded_dirs = set(EXCLUDE_PATTERNS)
         
         try:
             total_files = 0
             total_bytes = 0
             
             for root, dirs, files in os.walk(root_path):
-                # Filtrar directorios excluidos
-                dirs[:] = [d for d in dirs if not any(excluded in (f"/{d}/", f"/{d}\\") for excluded in excluded_dirs)]
+                # Filtrar directorios excluidos (usar patrones completos desde EXCLUDE_PATTERNS)
+                excluded_dirs_list = [d + '/' for d in excluded_dirs if not d.startswith('/')]
+                dirs[:] = [d for d in dirs if not any(excluded in (f"/{d}/", f"/{d}\\") for excluded in excluded_dirs_list)]
                 
                 for file in files:
                     full_path = Path(root) / file
@@ -144,11 +146,11 @@ class ProjectManager:
                             'hash_sha256': file_hash,
                             'created_at': datetime.now().isoformat(),
                         })
-                        
+                            
                     except (IOError, PermissionError):
                         pass
-            
+                
             total_files = len(inventory)
-            
+                
         finally:
             conn.close()

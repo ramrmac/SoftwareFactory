@@ -16,7 +16,7 @@ EXCLUDE_FILES = {
     '*.pyc', '*.pyo', '*.class', '*.so', '*.dll',
     '*.exe', '*.bat', '*.cmd', '/etc/*', 'Thumbs.db',
     '.DS_Store', 'desktop.ini', '.gitignore', '.env',
-    '*.log', '*.tmp', '*.bak', '*.swp'
+    '*.log', '*.tmp', '*.temp', '*.bak', '*.swp', '*.swo'
 }
 
 

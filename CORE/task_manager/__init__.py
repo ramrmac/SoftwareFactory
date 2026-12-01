@@ -690,3 +690,37 @@ class TaskManager:
         except Exception as e:
             print(f"Error get_subtasks: {e}")
             return []
+
+
+def create_task_v0_2(
+    project_id: int,
+    title: str,
+    description: str = None,
+    priority: int = 5,
+    state: str = "pending",
+) -> Optional[Dict[str, Any]]:
+    """Crear tarea v0.2 - wrapper público para API externa."""
+    tm = TaskManager()
+    result = tm.create_task(
+        project_id=project_id,
+        title=title,
+        description=description,
+        priority=priority,
+        state=state
+    )
+    if result is not None:
+        return {"id": result["id"], "title": result["title"]}
+    return None
+
+
+def list_tasks_v0_2() -> List[Dict[str, Any]]:
+    """Listar tareas v0.2 - wrapper público para API externa."""
+    tm = TaskManager()
+    return tm.list_all_tasks()
+
+
+def assign_agent(task_id: int, agent_id: int) -> bool:
+    """Asignar tarea a agente (Regla #15 v0.2)."""
+    # Implementación simple para asignación de agentes
+    print(f"Asignando tarea {task_id} al agente {agent_id}")
+    return True

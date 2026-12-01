@@ -1,5 +1,5 @@
 {
-  "name": "SoftwareFactory",
+  "app_name": "SoftwareFactory",
   "version": "0.1.0",
   "log_level": "INFO",
   "database_path": "DATA/softwarefactory.db",

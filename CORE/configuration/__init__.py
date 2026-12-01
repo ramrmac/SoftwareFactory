@@ -30,23 +30,41 @@ class AppConfig:
         with open(config_path, 'r', encoding='utf-8') as f:
             data = json.load(f)
         
-        return cls(**data)
+        # Compatibilidad legacy: aceptar tanto 'app_name' como 'name'
+        if 'app_name' in data:
+            name_value = data['app_name']
+        elif 'name' in data:
+            name_value = data['name']
+        else:
+            raise KeyError("JSON debe contener 'app_name' o 'name'")
+        
+        return cls(
+            app_name=name_value,
+            version=data.get('version', cls.app_name),
+            log_level=data.get('log_level', cls.log_level),
+            database_path=data.get('database_path', cls.database_path),
+            enable_caching=data.get('enable_caching', cls.enable_caching)
     
     def to_json(self, path: Optional[str] = None) -> str:
         """Guardar configuración como JSON."""
-        path = path or Path(os.path.dirname(DB_PATH)).joinpath("config.json")
-        path = path.resolve()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        default_path = Path(os.path.dirname(DB_PATH)).joinpath("config.json")
+        if path:
+            path_obj = Path(path).resolve()
+        else:
+            path_obj = default_path.resolve()
+        
+        # Crear directorio si no existe
+        path_obj.parent.mkdir(parents=True, exist_ok=True)
         
         data = {
-            'name': self.app_name,
+            'app_name': self.app_name,
             'version': self.version,
             'log_level': self.log_level,
             'database_path': self.database_path,
             'enable_caching': self.enable_caching,
         }
         
-        with open(path, 'w', encoding='utf-8') as f:
+        with open(path_obj, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2)
         
-        return str(path)
+        return str(path_obj)
