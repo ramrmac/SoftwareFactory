@@ -1,0 +1,2 @@
+# nested/example.py
+pass

@@ -96,7 +96,7 @@ class ProjectManager:
             project_id = cursor.lastrowid
             
             # Inicializar inventario inicial
-            self._scan_project_for_inventory(root_path, normalized_path)
+            self._scan_project_for_inventory(root_path, project_id)
             
             conn.commit()
             return project_id
@@ -136,7 +136,7 @@ class ProjectManager:
                 return True
             
             # Check exact file exclusions (files that are NOT directories)
-            exclude_files_exact = {'.DS_Store', '.gitignore'}
+            exclude_files_exact = {'.DS_Store', '.gitignore', '.env', 'Thumbs.db', 'desktop.ini'}
             if filename in exclude_files_exact:
                 return True
             
@@ -148,52 +148,49 @@ class ProjectManager:
             
             return False
         
-        try:
-            total_files = 0
-            total_bytes = 0
+        total_files = 0
+        total_bytes = 0
+
+        for root, dirs, files in os.walk(root_path):
+            # Filtrar directorios excluidos EXACTAMENTE (por nombre)
+            dirs[:] = [d for d in dirs if d not in excluded_dirs_exact]
+
+            # Filtrar archivos usando función de exclusión
+            files_to_process = [f for f in files if not should_exclude_file(f)]
             
-            for root, dirs, files in os.walk(root_path):
-                # Filtrar directorios excluidos EXACTAMENTE (por nombre)
-                dirs[:] = [d for d in dirs if d not in excluded_dirs_exact]
+            for file in files_to_process:
+                full_path = Path(root) / file
                 
-                # Filtrar archivos usando función de exclusión
-                files_to_process = [f for f in files if not should_exclude_file(f)]
+                # Skip symlinks si existen
+                if full_path.is_symlink():
+                    continue
                 
-                for file in files_to_process:
-                    full_path = Path(root) / file
+                try:
+                    with open(full_path, 'rb') as f:
+                        size = f.seek(0, 2)
+                        f.seek(0)
+                        content_sample = f.read(min(size, 1024))
+
+                        # Hash SHA-256 simple para inventario
+                        import hashlib
+                        file_hash = hashlib.sha256(content_sample).hexdigest()
+
+                    inventory.append({
+                        'project_id': project_id,
+                        'file_path': str(full_path.relative_to(root_path)),
+                        'full_path': str(full_path),
+                        'size_bytes': size,
+                        'language': self._detect_language(str(full_path)),
+                        'hash_sha256': file_hash,
+                        'created_at': datetime.now().isoformat(),
+                    })
                     
-                    # Skip symlinks si existen
-                    if full_path.is_symlink():
-                        continue
-                    
-                    try:
-                        with open(full_path, 'rb') as f:
-                            size = f.seek(0, 2)
-                            f.seek(0)
-                            content_sample = f.read(min(size, 1024))
-                            
-                            # Hash SHA-256 simple para inventario
-                            import hashlib
-                            file_hash = hashlib.sha256(content_sample).hexdigest()
-                            
-                        inventory.append({
-                            'project_id': project_id,
-                            'file_path': str(full_path.relative_to(root_path)),
-                            'full_path': str(full_path),
-                            'size_bytes': size,
-                            'language': self._detect_language(str(full_path)),
-                            'hash_sha256': file_hash,
-                            'created_at': datetime.now().isoformat(),
-                        })
-                            
-                    except (IOError, PermissionError):
-                        pass
-            
-            total_files = len(inventory)
-            
-        finally:
-            # No conn.close() - connection belongs to register_project()
-            pass
+                except (IOError, PermissionError):
+                    pass
+
+        total_files = len(inventory)
+
+        return inventory
     
     def _detect_language(self, file_path: str) -> str:
         """Determinar lenguaje de programación por extensión del archivo.
