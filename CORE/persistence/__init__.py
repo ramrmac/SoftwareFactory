@@ -5,6 +5,7 @@ Uses path resolution relative to the project root, not CWD or module directory.
 Rejects :memory: databases and does not create placeholder files or auto-create directories.
 """
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -27,7 +28,7 @@ class ConnectionPool:
     - Preserva esquema de métricas original
     """
     
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str | os.PathLike[str]):
         """Inicializar pool con la ruta de la base de datos.
         
         Args:
@@ -38,22 +39,25 @@ class ConnectionPool:
             ValueError: Si la ruta no puede resolverse respecto al project_root.
         """
         # Rechazar explícitamente :memory: - NO permitir bases en memoria
-        if db_path == ':memory:':
+        raw_path = os.fspath(db_path)
+        if raw_path == ':memory:':
             raise ValueError(
-                "Persistence requires a file-based SQLite database path. "
-                ":memory: databases are not supported by this layer. "
+                "Persistence requires a SQLite file path and does not support "
+                "in-memory databases (:memory:). "
                 "Provide an absolute or relative path to a file in the project."
             )
         
         # Determinar la raíz del proyecto desde la ubicación del módulo persistence
-        project_root = Path(__file__).resolve().parents[2]  # CORE/persistence/ -> /project
+        module_path = Path(__file__).resolve()
+        project_root = module_path.parents[2]
         
         try:
-            if not Path(db_path).is_absolute():
+            path = Path(raw_path)
+            if not path.is_absolute():
                 # Ruta relativa -> convertir absoluta respecto del PROJECT_ROOT (no CWD)
-                db_path_normalized = project_root / db_path
+                db_path_normalized = project_root / path
             else:
-                db_path_normalized = Path(db_path)
+                db_path_normalized = path
             
             self.db_path = Path(db_path_normalized)
         except (ValueError, TypeError, OSError) as e:
@@ -75,78 +79,33 @@ class ConnectionPool:
         """
         path_str = self._db_path_str
         
-        try:
-            conn = sqlite3.connect(path_str, timeout=5.0)
-            return conn
-        except sqlite3.Error as e:
-            raise sqlite3.Error(f"Error conectando a {self.db_path}: {e}") from e
+        return sqlite3.connect(path_str, timeout=5.0)
     
     def create_schema(self) -> None:
-        """Crear esquema de base de datos completo dentro de transacción atómica.
-        
-        Este método inicializa el esquema dentro de una transacción explícita usando
-        isolation_level=None para garantizar atomicidad real con BEGIN IMMEDIATE/COMMIT.
-        Si cualquier sentencia falla, se ejecuta rollback para mantener atomicidad.
-        
-        Propaga errores reales de SQLite sin silenciar excepciones.
-        NO crea directorios automáticamente - si no existe, propagará el error de conexión.
-        
-        Raises:
-            sqlite3.Error: Si el esquema no se puede crear correctamente.
-        """
-        path_str = self._db_path_str
-        
-        # Abrir conexión con isolation_level=None para transacciones manuales explícitas
-        conn = sqlite3.connect(path_str, timeout=5.0, isolation_level=None)
+        """Create the original schema atomically, propagating initialization errors."""
+        conn = sqlite3.connect(self._db_path_str, timeout=5.0, isolation_level=None)
         try:
-            cursor = conn.cursor()
-            
-            # Iniciar transacción explícita con BEGIN IMMEDIATE para garantizar atomicidad real
-            cursor.execute("BEGIN IMMEDIATE")
-            
-            try:
-                # Ejecutar schema SQL completo dentro de la transacción
-                schema_sql = self._get_schema().strip()
-                cursor.executescript(schema_sql)
-                
-                # Commit explícito solo si todas las sentencias ejecutaron correctamente
-                conn.commit()
-            except sqlite3.Error as e:
-                # Rollback en caso de error SQL - garantiza que no queden objetos parciales
+            conn.execute("BEGIN IMMEDIATE")
+            statement = ""
+            for line in self._get_schema().splitlines(keepends=True):
+                statement += line
+                if sqlite3.complete_statement(statement):
+                    if statement.strip():
+                        conn.execute(statement)
+                    statement = ""
+            if statement.strip():
+                raise sqlite3.OperationalError("Incomplete SQL statement in schema")
+            conn.commit()
+        except BaseException:
+            if conn.in_transaction:
                 try:
-                    cursor.execute("ROLLBACK")
+                    conn.rollback()
                 except sqlite3.Error:
-                    pass  # Ignorar errores de rollback si la transacción ya está en estado corrupto
-                
-                raise sqlite3.Error(
-                    f"Error creando schema (rollback ejecutado): {e}. "
-                    "La base de datos no contiene tablas parciales."
-                ) from e
-            finally:
-                # Asegurar que la transacción está finalizada correctamente
-                try:
-                    conn.commit()
-                except sqlite3.Error:
-                    pass  # La transacción ya fue committed o rollbacked
-                
-        except Exception as e:
-            # Rollback si hay cualquier otra excepción durante la transacción
-            try:
-                if conn:
-                    cursor = conn.cursor()
-                    cursor.execute("ROLLBACK")
-            except (sqlite3.Error, AttributeError):
-                pass  # Ignorar errores de rollback en estado corrupto o API antigua
-            
-            raise  # Propagar la excepción original
-            
+                    # Preserve the original initialization exception.
+                    pass
+            raise
         finally:
-            # Siempre cerrar conexión
-            if conn:
-                try:
-                    conn.close()
-                except (sqlite3.Error, AttributeError):
-                    pass  # Ignorar errores al cerrar
+            conn.close()
 
     def _get_schema(self) -> str:
         """Obtener el SQL schema completo (sin comentarios ni espacios innecesarios).
