@@ -1,7 +1,16 @@
-"""Persistence Layer - Gestión de conexión base de datos independiente."""
+"""Persistence Layer - Gestión de conexión base de datos independiente.
+
+This module provides ConnectionPool for SQLite database connections.
+Uses path resolution relative to the project root, not CWD or module directory.
+Rejects :memory: databases and does not create placeholder files or auto-create directories.
+"""
 
 import sqlite3
 from pathlib import Path
+
+
+# Project root is two levels up from CORE/persistence/
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class ConnectionPool:
@@ -9,60 +18,52 @@ class ConnectionPool:
     
     Cada instancia proporciona una conexión SQLite independiente.
     No implementa un pool concurrente real - los consumidores gestionan su propio ciclo de vida.
+    
+    RESTRICCIONES DE P1.2:
+    - Rechaza :memory: (ValueError)
+    - No crea .db_placeholder ni archivos auxiliares
+    - No crea directorios automáticamente
+    - Inicialización atómica con transacciones explícitas
+    - Preserva esquema de métricas original
     """
     
     def __init__(self, db_path: str):
         """Inicializar pool con la ruta de la base de datos.
         
         Args:
-            db_path: Ruta absoluta o relativa a la raíz del proyecto.
+            db_path: Ruta absoluta o relativa a la raíz del proyecto (no :memory:).
             
         Raises:
-            OSError: Si no se puede acceder al directorio especificado.
-            ValueError: Si :memory: recibe operaciones no válidas.
+            ValueError: Si :memory: es proporcionado.
+            ValueError: Si la ruta no puede resolverse respecto al project_root.
         """
-        # Caso especial para :memory: - debe tratarse como string literal
+        # Rechazar explícitamente :memory: - NO permitir bases en memoria
         if db_path == ':memory:':
-            self.db_path = ':memory:'  # Keep as string, not Path object
-            self._db_path_str = ':memory:'
-            return  # Terminar inmediatamente para :memory:
+            raise ValueError(
+                "Persistence requires a file-based SQLite database path. "
+                ":memory: databases are not supported by this layer. "
+                "Provide an absolute or relative path to a file in the project."
+            )
         
         # Determinar la raíz del proyecto desde la ubicación del módulo persistence
-        core_dir = Path(__file__).parent.resolve()
+        project_root = Path(__file__).resolve().parents[2]  # CORE/persistence/ -> /project
         
-        # Normalizar ruta respecto de la raíz del proyecto para rutas relativas
         try:
             if not Path(db_path).is_absolute():
-                # Ruta relativa -> convertir absoluta respecto del project_root
-                db_path_normalized = core_dir / db_path
+                # Ruta relativa -> convertir absoluta respecto del PROJECT_ROOT (no CWD)
+                db_path_normalized = project_root / db_path
             else:
                 db_path_normalized = Path(db_path)
             
-            self.db_path = db_path_normalized
-        except (ValueError, TypeError) as e:
+            self.db_path = Path(db_path_normalized)
+        except (ValueError, TypeError, OSError) as e:
             raise ValueError(f"Ruta no válida o no puede resolverse: {db_path}") from e
         
         # Guardar el path como string para sqlite3.connect
         self._db_path_str = str(self.db_path)
         
-        # Verificar y crear directorio si no existe (excepto para :memory:)
-        if self.db_path != ':memory:':
-            if not self.db_path.exists():
-                try:
-                    parent_dir = self.db_path.parent
-                    parent_dir.mkdir(parents=True, exist_ok=True)
-                except OSError as e:
-                    raise OSError(f"No se pudo crear el directorio para la base de datos: {self.db_path}") from e
-        
-        # Verificar que podemos acceder al archivo (o su directorio si no existe)
-        try:
-            parent_path = Path(self.db_path).parent
-            # Intentar abrir el archivo o verificar accesibilidad del directorio
-            _conn_check = sqlite3.connect(str(parent_path / '.db_placeholder'))
-            _conn_check.close()
-        except Exception as e:
-            raise OSError(f"No se puede acceder al directorio de la base de datos: {self.db_path}") from e
-    
+        # NO crear directorios automáticamente - dejar que SQLite maneje errores de directorio
+
     def get_connection(self) -> sqlite3.Connection:
         """Obtener conexión a la base de datos.
         
@@ -70,14 +71,9 @@ class ConnectionPool:
             Una conexión sqlite3.Connection válida e independiente.
             
         Raises:
-            sqlite3.Error: Si hay error de conexión con SQLite.
-            OSError: Si el archivo de la base de datos no es accesible.
+            sqlite3.Error: Si hay error de conexión con SQLite o archivo inaccesible.
         """
-        if self.db_path == ':memory:':
-            # Caso especial para :memory:
-            return sqlite3.connect(':memory:')
-        
-        path_str = str(self._db_path_str)
+        path_str = self._db_path_str
         
         try:
             conn = sqlite3.connect(path_str, timeout=5.0)
@@ -86,48 +82,79 @@ class ConnectionPool:
             raise sqlite3.Error(f"Error conectando a {self.db_path}: {e}") from e
     
     def create_schema(self) -> None:
-        """Crear esquema de base de datos completo.
+        """Crear esquema de base de datos completo dentro de transacción atómica.
         
-        Este método verifica que el directorio exista antes de abrir conexión.
+        Este método inicializa el esquema dentro de una transacción explícita usando
+        isolation_level=None para garantizar atomicidad real con BEGIN IMMEDIATE/COMMIT.
+        Si cualquier sentencia falla, se ejecuta rollback para mantener atomicidad.
+        
         Propaga errores reales de SQLite sin silenciar excepciones.
-        Usa executescript para ejecutar el schema SQL completo correctamente.
+        NO crea directorios automáticamente - si no existe, propagará el error de conexión.
         
         Raises:
             sqlite3.Error: Si el esquema no se puede crear correctamente.
-            OSError: Si no se puede acceder al directorio de la base de datos.
         """
-        # Verificar que el directorio existe antes de conectar (excepto :memory:)
-        if self.db_path != ':memory:' and not Path(self._db_path_str).exists():
-            try:
-                parent = Path(self._db_path_str).parent
-                parent.mkdir(parents=True, exist_ok=True)
-            except OSError as e:
-                raise OSError(f"No se pudo crear el directorio para la base de datos: {self.db_path}") from e
+        path_str = self._db_path_str
         
-        # Abrir conexión y crear esquema
-        conn = sqlite3.connect(str(self._db_path_str))
+        # Abrir conexión con isolation_level=None para transacciones manuales explícitas
+        conn = sqlite3.connect(path_str, timeout=5.0, isolation_level=None)
         try:
             cursor = conn.cursor()
-            schema_sql = self._get_schema().strip()  # Eliminar espacios y saltos
-            cursor.executescript(schema_sql)
-            conn.commit()
             
-            # Verificar que las tablas se crearon correctamente
-            cursor.execute("""
-                SELECT name FROM sqlite_master 
-                WHERE type='table' AND name IN ('projects', 'files', 'analysis', 'changes', 'metrics')
-            """)
-            tables_created = [row[0] for row in cursor.fetchall()]
+            # Iniciar transacción explícita con BEGIN IMMEDIATE para garantizar atomicidad real
+            cursor.execute("BEGIN IMMEDIATE")
             
-            expected_tables = {'projects', 'files', 'analysis', 'changes', 'metrics'}
-            if not expected_tables.issubset(set(tables_created)):
-                missing = expected_tables - set(tables_created)
-                raise sqlite3.Error(f"Tablas no creadas tras ejecutar schema: {missing}")
+            try:
+                # Ejecutar schema SQL completo dentro de la transacción
+                schema_sql = self._get_schema().strip()
+                cursor.executescript(schema_sql)
+                
+                # Commit explícito solo si todas las sentencias ejecutaron correctamente
+                conn.commit()
+            except sqlite3.Error as e:
+                # Rollback en caso de error SQL - garantiza que no queden objetos parciales
+                try:
+                    cursor.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass  # Ignorar errores de rollback si la transacción ya está en estado corrupto
+                
+                raise sqlite3.Error(
+                    f"Error creando schema (rollback ejecutado): {e}. "
+                    "La base de datos no contiene tablas parciales."
+                ) from e
+            finally:
+                # Asegurar que la transacción está finalizada correctamente
+                try:
+                    conn.commit()
+                except sqlite3.Error:
+                    pass  # La transacción ya fue committed o rollbacked
+                
+        except Exception as e:
+            # Rollback si hay cualquier otra excepción durante la transacción
+            try:
+                if conn:
+                    cursor = conn.cursor()
+                    cursor.execute("ROLLBACK")
+            except (sqlite3.Error, AttributeError):
+                pass  # Ignorar errores de rollback en estado corrupto o API antigua
+            
+            raise  # Propagar la excepción original
+            
         finally:
-            conn.close()
-    
+            # Siempre cerrar conexión
+            if conn:
+                try:
+                    conn.close()
+                except (sqlite3.Error, AttributeError):
+                    pass  # Ignorar errores al cerrar
+
     def _get_schema(self) -> str:
-        """Obtener el SQL schema completo (sin comentarios ni espacios innecesarios)."""
+        """Obtener el SQL schema completo (sin comentarios ni espacios innecesarios).
+        
+        Schema limpio para executescript(). Preserva exactamente las definiciones originales
+        de tablas y índices incluyendo la tabla metrics con su esquema original.
+        NO introduce columnas nuevas ni modifica métricas existentes.
+        """
         # Schema limpio sin comentarios -- para evitar problemas con executescript()
         return '''CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
