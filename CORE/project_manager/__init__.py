@@ -24,8 +24,8 @@ class ProjectManager:
         """Inicializar gestor de proyectos."""
         from CORE.persistence import ConnectionPool
         
-        self.db_path = Path(db_path).resolve()
-        self.connection_pool = ConnectionPool(self.db_path)
+        self.connection_pool = ConnectionPool(db_path)
+        self.db_path = self.connection_pool.db_path
         
         # Proyects cache
         self.projects_cache: Dict[str, 'ProjectInfo'] = {}
@@ -65,6 +65,33 @@ class ProjectManager:
             return dict(self.projects_cache[project_id])
         finally:
             conn.close()
+
+    def get_project(self, project_id: int) -> Optional[Dict[str, Any]]:
+        """Return one registered project by ID."""
+        return self._get_project_info(project_id)
+
+    def list_projects(self) -> List[Dict[str, Any]]:
+        """List registered projects using the manager's configured database."""
+        conn = self.connection_pool.get_connection()
+        cursor = None
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, name, path, created_at, updated_at, status, category "
+                "FROM projects ORDER BY id"
+            )
+            return [
+                {
+                    'id': row[0], 'name': row[1], 'path': str(row[2]),
+                    'created_at': row[3], 'updated_at': row[4],
+                    'status': row[5], 'category': row[6],
+                }
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if cursor is not None:
+                cursor.close()
+            conn.close()
     
     def register_project(
         self,
@@ -83,6 +110,7 @@ class ProjectManager:
         normalized_path = str(root_path)
         
         conn = self.connection_pool.get_connection()
+        cursor = None
         try:
             cursor = conn.cursor()
             
@@ -90,8 +118,8 @@ class ProjectManager:
             cursor.execute("""
                 INSERT OR IGNORE INTO projects 
                 (path, name, created_at, updated_at, status, category, exclude_patterns)
-                VALUES (?, ?, datetime('now'), datetime('now'), 'active', ?, json())
-            """, (normalized_path, name or root_path.name, json.dumps(exclude_patterns)))
+                VALUES (?, ?, datetime('now'), datetime('now'), 'active', ?, ?)
+            """, (normalized_path, name or root_path.name, category, json.dumps(exclude_patterns)))
             
             project_id = cursor.lastrowid
             
@@ -105,6 +133,8 @@ class ProjectManager:
             conn.rollback()
             raise e
         finally:
+            if cursor is not None:
+                cursor.close()
             conn.close()
     
     def _scan_project_for_inventory(self, root_path: Path, project_id: int):

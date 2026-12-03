@@ -47,16 +47,19 @@ class ConnectionPool:
                 "Provide an absolute or relative path to a file in the project."
             )
         
-        # Determinar la raíz del proyecto desde la ubicación del módulo persistence
+        # Determinar la ruta de la base de datos
         module_path = Path(__file__).resolve()
         project_root = module_path.parents[2]
         
         try:
             path = Path(raw_path)
+            # On Windows, paths like 'C:/Users/...' are absolute (have drive letter)
+            # We should NOT prepend PROJECT_ROOT to absolute paths
             if not path.is_absolute():
                 # Ruta relativa -> convertir absoluta respecto del PROJECT_ROOT (no CWD)
                 db_path_normalized = project_root / path
             else:
+                # Ruta ya es absoluta (incluyendo Windows con drive letter)
                 db_path_normalized = path
             
             self.db_path = Path(db_path_normalized)

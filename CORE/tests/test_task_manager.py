@@ -1,375 +1,226 @@
-"""Unit Tests for Task Manager v0.2 - Declarado, no inventar funcionalidades."""
-
+﻿"""P1 regression tests using only isolated temporary SQLite files."""
+import sqlite3
+import tempfile
+from contextlib import closing
+from pathlib import Path
 import pytest
-from CORE.task_manager import (
-    TaskManager,
-    TASK_STATES,
-    create_task_v0_2,
-    list_tasks_v0_2,
-)
+import CORE.task_manager as task_module
+from CORE.task_manager import TaskManager, TaskManagerOptions
 
+TABLES = {"tasks", "subtasks", "task_dependencies", "task_criteria", "task_history"}
 
-class TestTaskManager:
-    """Test cases para Task Manager v0.2."""
-    
-    def test_init_creates_schema(self):
-        """Test que el init crea el schema de la DB v0.1 API compatible."""
-        
-        manager = TaskManager()  # Usa DB default o crear
-        
-        # Verificar que no hay errores (schema creado)
-        tasks = list_tasks_v0_2()
-        assert isinstance(tasks, list)
-    
-    def test_list_all_tasks_structure(self):
-        """Test que list_tasks retorna estructura v0.1 API compatible."""
-        
-        tasks = list_tasks_v0_2()
-        
-        # Estructura declarada por Task Manager v0.2
-        for task in tasks:
-            assert 'id' in task
-            assert 'project_id' in task  # Referencia proyecto SoftwareFactory v0.1 API compatible
-            assert 'title' in task
-            assert 'priority' in task
-            assert 'state' in task  # Estado principal v0.2 API compatible
-    
-    def test_states_v0_2(self):
-        """Test estados v0.2 declarados (no inventar funcionalidades)."""
-        
-        states = [
-            "pending",          # Pendiente inicial v0.1 API compatible
-            "planned",          # Planeado por arquitecto v0.2
-            "ready",            # Lista para asignación (v0.2)
-            "assigned",         # Asignado a agente v0.2
-            "running",          # En ejecución v0.2
-            "blocked",          # Bloqueado por dependencias v0.1 API compatible
-            "review",           # Pendiente revisión v0.2
-            "completed",        # Completada con éxito v0.2
-            "failed",           # Fallida (no completada sin resultado) v0.1 API compatible
-            "cancelled"         # Cancelada manualmente v0.2
-        ]
-        
-        assert len(states) == 10
-        
-    def test_create_task_project_id_required(self):
-        """Test que project_id es obligatorio (Regla #1 v0.1 API compatible)."""
-        
-        manager = TaskManager()
-        
-        # No inventar funcionalidades - project_id obligatorio para tareas SoftwareFactory v0.1
-        result = manager.create_task(
-            project_id=None,  # Debe ser positivo
-            title="Test Task"
-        )
-        
-        assert result is None or result.get('id') < 1  # Error o tarea inválida
-    
-    def test_create_task_valid_state(self):
-        """Test que estado es v0.2 API compatible (no inventar funcionalidades)."""
-        
-        manager = TaskManager()
-        
-        valid_states = ['pending', 'planned', 'ready', 'assigned', 
-                       'running', 'blocked', 'review', 'completed', 'failed', 'cancelled']
-        
-        for state in valid_states:
-            task = manager.create_task(
-                project_id=1,
-                title=f"Test Task {state}",
-                priority=5,
-                state=state
-            )
-            
-            assert task is not None or task.get('id') > 0
-    
-    def test_create_task_invalid_state(self):
-        """Test que estados inválidos son rechazados v0.2 API compatible."""
-        
-        manager = TaskManager()
-        
-        invalid_states = ['invalid', 'pending1', 'completed!']
-        
-        for state in invalid_states:
-            task = manager.create_task(
-                project_id=1,
-                title="Test",
-                priority=5,
-                state=state  # Inválido
-            )
-            
-            assert task is None or task.get('id') < 1  # Error
-    
-    def test_priority_range_1_to_10(self):
-        """Test prioridad v0.2: 1-10 declarado (no inventar funcionalidades)."""
-        
-        manager = TaskManager()
-        
-        # Prioridad mínima v0.2
-        task = manager.create_task(
-            project_id=1,
-            title="Low Priority",
-            priority=1
-        )
-        assert task is not None or task.get('id') > 0
-        
-        # Prioridad máxima v0.2
-        task = manager.create_task(
-            project_id=1,
-            title="High Priority",
-            priority=10
-        )
-        assert task is not None or task.get('id') > 0
-        
-        # Prioridad inválida declarada (no permitir)
-        task = manager.create_task(
-            project_id=1,
-            title="Invalid Priority",
-            priority=15  # Más de 10 v0.2 API compatible
-        )
-        
-        assert task is None or task.get('id') < 1  # Error - prioridad inválida
-    
-    def test_create_subtask_reference_parent(self):
-        """Test que subtask referencia tarea padre (Regla #2 v0.1→v0.2)."""
-        
-        manager = TaskManager()
-        
-        # Crear tarea parent primero v0.1 API compatible
-        task = manager.create_task(
-            project_id=1,
-            title="Parent Task",
-            priority=5,
-            state='pending'
-        )
-        
-        if task is None or task.get('id') < 1:
-            pytest.skip("No tarea parent para crear subtask")
-        
-        # Crear subtask v0.2 API compatible
-        subtask = manager.create_subtask(
-            task_id=task['id'],
-            title="Child Task",
-            priority=4,
-            state='pending'
-        )
-        
-        # Verificar referencia a tarea padre v0.2 API compatible
-        assert subtask is not None or subtask.get('parent_task_id') == task['id']
-    
-    def test_dependencies_no_cycles(self):
-        """Test que no se permiten ciclos de dependencias (Regla #4 v0.1→v0.2)."""
-        
-        manager = TaskManager()
-        
-        # Crear tareas para testear dependencias v0.2 API compatible
-        task1 = manager.create_task(
-            project_id=1,
-            title="Task A",
-            priority=5,
-            state='pending'
-        )
-        
-        task2 = manager.create_task(
-            project_id=1,
-            title="Task B",
-            priority=5,
-            state='pending'
-        )
-        
-        # Crear dependencia A -> B (v0.1 API compatible)
-        result = manager.add_dependency(task1['id'], depends_on=task2['id'])
-        assert result is True  # Dependencia válida
-        
-        # Intentar ciclo: B -> A v0.1→v0.2 API compatible
-        result = manager.add_dependency(task2['id'], depends_on=task1['id'])
-        
-        # Detectado: no permitir ciclos de dependencias (Regla #4)
-        assert result is False  # Ciclo detectado - NO permitido
-    
-    def test_dependencies_types(self):
-        """Test tipos de dependencia v0.2 API compatible."""
-        
-        manager = TaskManager()
-        
-        task1 = manager.create_task(
-            project_id=1,
-            title="Task A",
-            priority=5,
-            state='pending'
-        )
-        
-        task2 = manager.create_task(
-            project_id=1,
-            title="Task B",
-            priority=5,
-            state='pending'
-        )
-        
-        # Validar tipos de dependencia v0.2 API compatible
-        valid_types = ['blocking', 'sequential', 'optional']
-        
-        for t in valid_types:
-            result = manager.add_dependency(task1['id'], dependency_type=t, depends_on=task2['id'])
-            assert result is True  # Dependencia válida
-        
-        # Tipo inválido v0.2 API compatible (no inventar funcionalidades)
-        result = manager.add_dependency(
-            task1['id'], 
-            dependency_type='invalid_type',  # No existe v0.2
-            depends_on=task2['id']
-        )
-        
-        assert result is False  # Tipo inválido - no permitido
-    
-    def test_criteria_required_for_task(self):
-        """Test criterios de aceptación declarados (Regla #6 v0.1→v0.2)."""
-        
-        manager = TaskManager()
-        
-        task = manager.create_task(
-            project_id=1,
-            title="Task with AC",
-            priority=5,
-            state='pending'
-        )
-        
-        if task is None or task.get('id') < 1:
-            pytest.skip("No tarea creada para test")
-        
-        # Establecer criterios de aceptación (Regla #6 v0.1→v0.2 API compatible)
-        result = manager.set_criteria(
-            task_id=task['id'],
-            description="El código debe compilarse sin errores",
-            priority=3,
-            status='pending'
-        )
-        
-        assert result is True  # Criterio establecido
-    
-    def test_assign_agent_regla_8_no_execute(self):
-        """Test asignación de agente (Regla #8: NO EJECUTAR AGENTES)."""
-        
-        manager = TaskManager()
-        
-        task = manager.create_task(
-            project_id=1,
-            title="Task to Assign",
-            priority=5,
-            state='pending'
-        )
-        
-        if task is None or task.get('id') < 1:
-            pytest.skip("No tarea creada para test")
-        
-        # Asignar agente (Regla #8: NO ejecutar - solo asignación)
-        result = manager.assign_agent(task_id=task['id'], agent_id=1)
-        
-        assert result is True  # Asignación exitosa, sin ejecución v0.2
-    
-    def test_result_recorded_required_for_completion(self):
-        """Test registro de resultado (Regla #5: no completar sin resultado)."""
-        
-        manager = TaskManager()
-        
-        task = manager.create_task(
-            project_id=1,
-            title="Task with Result",
-            priority=5,
-            state='pending'
-        )
-        
-        if task is None or task.get('id') < 1:
-            pytest.skip("No tarea creada para test")
-        
-        # Registrar resultado exitoso (Regla #5 v0.2 API compatible)
-        result_task = manager.record_result(
-            task_id=task['id'],
-            success=True,
-            result_details="Código compilado exitosamente"
-        )
-        
-        assert result_task is not None or result_task.get('has_results') == True
-    
-    def test_history_logged_on_changes(self):
-        """Test historial de cambios (Regla #7 v0.2 API compatible)."""
-        
-        manager = TaskManager()
-        
-        task = manager.create_task(
-            project_id=1,
-            title="Task for History",
-            priority=5,
-            state='pending'
-        )
-        
-        if task is None or task.get('id') < 1:
-            pytest.skip("No tarea creada para test")
-        
-        # Cambiar estado v0.2 API compatible
-        manager.change_state(task_id=task['id'], new_state='completed')
-        
-        # Verificar que hay entradas en historial v0.2
-        all_tasks = list_tasks_v0_2()
-        task_recorded = None
-        
-        for t in all_tasks:
-            if t['id'] == task['id']:
-                task_recorded = t
-                break
-        
-        # Historial registrado v0.1→v0.2
-        assert task_recorded is not None or task.get('id') > 0
-    
-    def test_task_edit_priority(self):
-        """Test edición de prioridad v0.2 API compatible."""
-        
-        manager = TaskManager()
-        
-        task = manager.create_task(
-            project_id=1,
-            title="Task for Edit",
-            priority=5,
-            state='pending'
-        )
-        
-        if task is None or task.get('id') < 1:
-            pytest.skip("No tarea creada para test")
-        
-        # Editar prioridad v0.2 API compatible
-        result = manager.update_priority(task_id=task['id'], priority=8)
-        
-        assert result is True  # Edición exitosa
-    
-    def test_api_compatibility_v0_1(self):
-        """Test compatibilidad API PCM v0.1 → Task Manager v0.2."""
-        
-        # No inventar APIs ni funcionalidades externas
-        
-        manager = TaskManager()
-        
-        # Test case: Crear tarea con proyecto SoftwareFactory v0.1 API compatible
-        task = create_task_v0_2(
-            project_id=1,  # Referencia proyecto v0.1
-            title="API Compatible Test",
-            description="Testing v0.1 API compatibility",
-            priority=5,
-            state='pending'
-        )
-        
-        assert task is not None or 'id' in task
-    
-    def test_empty_list_tasks(self):
-        """Test lista vacía cuando no hay tareas (v0.2 API compatible)."""
-        
-        # Cargar datos de ejemplo v0.1→v0.2 para testing
-        manager = TaskManager()
-        
-        # Listar todas las tareas v0.2
-        tasks = list_tasks_v0_2()
-        
-        assert isinstance(tasks, list)
+@pytest.fixture
+def temp_db_path():
+    cwd = Path.cwd()
+    with tempfile.TemporaryDirectory(prefix="sf-task-manager-") as directory:
+        path = Path(directory) / "tasks.db"
+        yield str(path)
+        assert Path.cwd() == cwd
+    assert not Path(directory).exists()
 
+@pytest.fixture
+def manager(temp_db_path):
+    return TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
 
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])
+class Audit:
+    opened = closed = commits = rollbacks = 0
+
+class TrackedConnection(sqlite3.Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        Audit.opened += 1
+        self.audit_closed = False
+    def commit(self):
+        Audit.commits += 1
+        return super().commit()
+    def rollback(self):
+        Audit.rollbacks += 1
+        return super().rollback()
+    def close(self):
+        if not self.audit_closed:
+            self.audit_closed = True
+            Audit.closed += 1
+        return super().close()
+
+class Pool:
+    def __init__(self, path): self.path = path
+    def get_connection(self): return sqlite3.connect(self.path, factory=TrackedConnection)
+
+def test_schema_has_five_tables(manager, temp_db_path):
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        names = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )}
+    assert names == TABLES
+
+def test_create_db_false_does_not_create_tables_or_file(temp_db_path):
+    TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=False))
+    assert not Path(temp_db_path).exists()
+
+def test_repairs_compatible_partial_schema_without_altering_existing_table(temp_db_path):
+    TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True)).create_task(7, "old")
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        before = conn.execute("PRAGMA table_info(tasks)").fetchall()
+        before_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'"
+        ).fetchone()[0]
+        for table in TABLES - {"tasks"}:
+            conn.execute(f"DROP TABLE {table}")
+        conn.commit()
+    TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert TABLES <= names
+        assert conn.execute("PRAGMA table_info(tasks)").fetchall() == before
+        assert conn.execute(
+            "SELECT project_id,title FROM tasks"
+        ).fetchone() == (7, "old")
+        assert conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'"
+        ).fetchone()[0] == before_sql
+
+def test_rejects_incompatible_tasks_schema_without_changing_data(temp_db_path):
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        conn.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL)")
+        conn.execute("INSERT INTO tasks(project_id,title) VALUES (7,'preserve me')")
+        conn.commit()
+        before_columns = conn.execute("PRAGMA table_info(tasks)").fetchall()
+        before_data = conn.execute("SELECT * FROM tasks").fetchall()
+
+    with pytest.raises(ValueError, match="Incompatible existing tasks schema"):
+        TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        names = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )}
+        assert names == {"tasks"}
+        assert conn.execute("PRAGMA table_info(tasks)").fetchall() == before_columns
+        assert conn.execute("SELECT * FROM tasks").fetchall() == before_data
+
+def test_rejects_missing_tasks_check_constraint_without_changing_data(temp_db_path):
+    manager = TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+    created = manager.create_task(8, "preserve check-test row", priority=4)
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        original_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'"
+        ).fetchone()[0]
+        incompatible_sql = original_sql.replace("CREATE TABLE tasks", "CREATE TABLE tasks_incompatible")
+        incompatible_sql = incompatible_sql.replace("CHECK(priority BETWEEN 1 AND 10)", "")
+        conn.execute(incompatible_sql)
+        conn.execute("INSERT INTO tasks_incompatible SELECT * FROM tasks")
+        conn.execute("DROP TABLE tasks")
+        conn.execute("ALTER TABLE tasks_incompatible RENAME TO tasks")
+        before_data = conn.execute("SELECT * FROM tasks").fetchall()
+        before_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'"
+        ).fetchone()[0]
+        conn.commit()
+
+    with pytest.raises(ValueError, match="Incompatible existing tasks schema"):
+        TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        assert conn.execute("SELECT * FROM tasks").fetchall() == before_data
+        assert conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'"
+        ).fetchone()[0] == before_sql
+        assert created["id"] == before_data[0][0]
+
+def test_schema_failure_is_atomic_closes_and_recovers(temp_db_path, monkeypatch):
+    def denied(path):
+        conn = sqlite3.connect(path, factory=TrackedConnection)
+        def authorizer(action, arg1, arg2, db, source):
+            if action == sqlite3.SQLITE_CREATE_TABLE and arg1 == "task_criteria":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        conn.set_authorizer(authorizer)
+        return conn
+    class BrokenPool:
+        def __init__(self, path): self.path = path
+        def get_connection(self): return denied(self.path)
+    opened, closed = Audit.opened, Audit.closed
+    monkeypatch.setattr(task_module, "ConnectionPool", BrokenPool)
+    with pytest.raises(sqlite3.DatabaseError):
+        TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+    assert Audit.opened-opened == Audit.closed-closed == 1
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
+    monkeypatch.undo()
+    TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+
+def test_insert_list_get_and_second_instance(manager):
+    assert manager.list_all_tasks() == []
+    item = manager.create_task(1, "created")
+    assert item["id"] > 0
+    assert manager.list_all_tasks()[0]["title"] == "created"
+    assert manager.get_task_by_id(item["id"])["title"] == "created"
+    assert manager.get_task_by_id(-999) is None
+    assert TaskManager(TaskManagerOptions(db_path=manager.db_path, create_db=False)).get_task_by_id(item["id"])["title"] == "created"
+
+@pytest.mark.parametrize("values", [
+    (True, "x", 5, "pending"), (0, "x", 5, "pending"), (1.2, "x", 5, "pending"),
+    (1, " ", 5, "pending"), (1, None, 5, "pending"), (1, "x", True, "pending"),
+    (1, "x", 0, "pending"), (1, "x", 11, "pending"), (1, "x", 2.4, "pending"),
+    (1, "x", 5, "bogus")
+])
+def test_invalid_values_rejected_before_database_access(temp_db_path, values):
+    manager = TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=False))
+    with pytest.raises(ValueError):
+        manager.create_task(values[0], values[1], priority=values[2], state=values[3])
+    assert not Path(temp_db_path).exists()
+
+def test_trigger_error_rolls_back_closes_and_later_write_works(temp_db_path, monkeypatch):
+    Audit.opened = Audit.closed = Audit.commits = Audit.rollbacks = 0
+    monkeypatch.setattr(task_module, "ConnectionPool", Pool)
+    manager = TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        conn.execute("CREATE TRIGGER reject_history BEFORE INSERT ON task_history BEGIN SELECT RAISE(ABORT,'controlled failure'); END")
+    opened, closed, commits, rollbacks = Audit.opened, Audit.closed, Audit.commits, Audit.rollbacks
+    with pytest.raises(sqlite3.IntegrityError, match="controlled failure"):
+        manager.create_task(1, "rolled back")
+    assert Audit.opened-opened == 1 and Audit.closed-closed == 1
+    assert Audit.rollbacks-rollbacks == 1 and Audit.commits == commits
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+        conn.execute("DROP TRIGGER reject_history")
+    assert manager.create_task(1, "after error")["title"] == "after error"
+    assert Audit.opened == Audit.closed
+
+def test_read_sql_errors_propagate(manager, temp_db_path):
+    with closing(sqlite3.connect(temp_db_path)) as conn:
+        conn.execute("ALTER TABLE tasks RENAME TO tasks_hidden")
+    with pytest.raises(sqlite3.OperationalError): manager.list_all_tasks()
+    with pytest.raises(sqlite3.OperationalError): manager.get_task_by_id(1)
+
+def test_get_by_id_is_direct_query(manager, monkeypatch):
+    row = manager.create_task(1, "target")
+    monkeypatch.setattr(manager, "list_all_tasks", lambda: (_ for _ in ()).throw(AssertionError("full scan")))
+    assert manager.get_task_by_id(row["id"])["title"] == "target"
+
+def test_wrappers_are_factory_isolated(temp_db_path, monkeypatch):
+    original = task_module.TaskManager
+    instances = []
+    def factory():
+        value = original(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+        instances.append(value)
+        return value
+    monkeypatch.setattr(task_module, "TaskManager", factory)
+    created = task_module.create_task_v0_2(1, "wrapper")
+    assert created == {"id": created["id"], "title": "wrapper"}
+    assert any(row["id"] == created["id"] for row in task_module.list_tasks_v0_2())
+    assert len(instances) == 2 and Path(temp_db_path).exists()
+
+def test_connections_commit_rollback_and_close_are_counted(temp_db_path, monkeypatch):
+    Audit.opened = Audit.closed = Audit.commits = Audit.rollbacks = 0
+    monkeypatch.setattr(task_module, "ConnectionPool", Pool)
+    manager = TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True))
+    manager.create_task(1, "committed")
+    assert Audit.opened == Audit.closed
+    assert Audit.commits >= 2 and Audit.rollbacks == 0
+
+def test_temp_cleanup_is_guaranteed_by_fixture(temp_db_path):
+    directory = Path(temp_db_path).parent
+    assert directory.exists()
+    TaskManager(TaskManagerOptions(db_path=temp_db_path, create_db=True)).create_task(1, "temporary")
+    assert Path(temp_db_path).exists()

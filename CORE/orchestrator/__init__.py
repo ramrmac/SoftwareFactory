@@ -13,7 +13,7 @@ import time
 
 # Importar módulos existentes (NO INVENTAR FUNCIONALIDADES NUEVAS)
 from CORE.task_manager import TaskManager, TASK_STATES
-from CORE.agent_manager import AgentManager, get_agents_by_provider
+from CORE.agent_manager import AgentManager
 from CORE.execution_gateway import ExecutionGateway, execute_task
 from CORE.project_manager import ProjectManager
 from CORE.reporting import ReportGenerator

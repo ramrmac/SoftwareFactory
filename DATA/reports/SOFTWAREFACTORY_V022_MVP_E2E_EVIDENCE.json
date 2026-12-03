@@ -1,0 +1,79 @@
+{
+  "run_id": "0ad530f60d4e4d2981a438cf92057d56",
+  "task_id": 1,
+  "project_id": 1,
+  "agent": {
+    "registered": true,
+    "configured": true,
+    "available": true,
+    "status": "available",
+    "agent_id": "ollama-local",
+    "task_agent_id": 1,
+    "name": "Ollama local",
+    "provider": "ollama-http",
+    "model": "qwen3.5:4b",
+    "models": [
+      "qwen-66k:latest",
+      "qwen-32k:latest",
+      "qwen3.5:9b",
+      "qwen3.5:4b",
+      "qwen2.5-coder:7b"
+    ],
+    "execution_state": "running"
+  },
+  "execution": {
+    "agent_id": "ollama-local",
+    "stdout": "# Demo SoftwareFactory\n\nThis repository serves as a demonstration project for the Software Factory framework, showcasing its core capabilities in software development lifecycle management. It provides a streamlined environment to explore automated workflows, template-based delivery, and integrated tooling designed to accelerate software creation and deployment.",
+    "stderr": "",
+    "exit_code": 0,
+    "duration_seconds": 1.4530000000013388,
+    "model": "qwen3.5:4b",
+    "error": "",
+    "workspace": "C:\\Users\\DrRodMac\\AppData\\Local\\Temp\\softwarefactory-mvp-ksl0qres\\state\\workspaces\\0ad530f60d4e4d2981a438cf92057d56",
+    "status": "result_received",
+    "artifact": "C:\\Users\\DrRodMac\\AppData\\Local\\Temp\\softwarefactory-mvp-ksl0qres\\state\\workspaces\\0ad530f60d4e4d2981a438cf92057d56\\README.md",
+    "sha256": "e394de74eed97621cf94087e50454b24c3d72604516fb2a90817699b78631534"
+  },
+  "validation": {
+    "passed": true,
+    "reason": "All artifact checks passed",
+    "evidence": {
+      "artifact": "C:\\Users\\DrRodMac\\AppData\\Local\\Temp\\softwarefactory-mvp-ksl0qres\\state\\workspaces\\0ad530f60d4e4d2981a438cf92057d56\\README.md",
+      "workspace": "C:\\Users\\DrRodMac\\AppData\\Local\\Temp\\softwarefactory-mvp-ksl0qres\\state\\workspaces\\0ad530f60d4e4d2981a438cf92057d56",
+      "sha256": "e394de74eed97621cf94087e50454b24c3d72604516fb2a90817699b78631534",
+      "checks": {
+        "process_succeeded": true,
+        "artifact_exists": true,
+        "workspace_authorized": true,
+        "title_matches": true,
+        "description_present": true,
+        "hash_matches": true
+      }
+    }
+  },
+  "task_state": "completed",
+  "project": {
+    "id": 1,
+    "name": "Demo SoftwareFactory",
+    "path": "C:\\Users\\DrRodMac\\AppData\\Local\\Temp\\softwarefactory-mvp-ksl0qres\\demo-project",
+    "created_at": "2026-12-03 01:17:57",
+    "updated_at": "2026-12-03 01:17:57",
+    "status": "active",
+    "category": "generic"
+  },
+  "task": {
+    "id": 1,
+    "project_id": 1,
+    "title": "Create demo README",
+    "description": "Create a file README.md inside the authorized workspace with the title Demo SoftwareFactory and a brief description of the factory.",
+    "priority": 5,
+    "state": "completed"
+  },
+  "task_execution_record": {
+    "state": "completed",
+    "assigned_agent_id": 1,
+    "has_results": 1,
+    "validation_state": "validation_passed"
+  },
+  "artifact_content": "# Demo SoftwareFactory\n\nThis repository serves as a demonstration project for the Software Factory framework, showcasing its core capabilities in software development lifecycle management. It provides a streamlined environment to explore automated workflows, template-based delivery, and integrated tooling designed to accelerate software creation and deployment.\n"
+}

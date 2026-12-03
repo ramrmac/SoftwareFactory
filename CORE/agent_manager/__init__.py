@@ -2,6 +2,7 @@
 
 import os
 import json
+import threading
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass
@@ -35,6 +36,9 @@ class AgentManager:
     def __init__(self, options: AgentManagerOptions = None):
         self.options = options or AgentManagerOptions(create_db=True)
         self.db_path = self.options.db_path
+        self.runtime_adapters = {}
+        self._runtime_states = {}
+        self._runtime_lock = threading.Lock()
         if self.options.create_db:
             _create_agents_schema(self.db_path)
     
@@ -46,6 +50,42 @@ class AgentManager:
 
     def register_agent(self, name: str):
         return register_agent_v0_2(name, self.db_path)
+
+    def register_runtime_adapter(self, adapter):
+        """Register a live adapter without confusing it with a stored agent row."""
+        if not getattr(adapter, "agent_id", None):
+            raise ValueError("Runtime adapter must expose agent_id")
+        self.runtime_adapters[adapter.agent_id] = adapter
+        self._runtime_states[adapter.agent_id] = "idle"
+
+    def list_runtime_agents(self):
+        """Return runtime readiness separately from persistent registration."""
+        agents = []
+        for agent_id, adapter in self.runtime_adapters.items():
+            agent = adapter.probe()
+            agent["execution_state"] = self._runtime_states.get(agent_id, "idle")
+            if agent["available"] and agent["execution_state"] == "running":
+                agent["status"] = "busy"
+            agents.append(agent)
+        return agents
+
+    def claim_runtime_agent(self, requested_agent_id=None):
+        """Atomically reserve the first configured, available, idle adapter."""
+        with self._runtime_lock:
+            for registered_id, adapter in self.runtime_adapters.items():
+                if requested_agent_id is not None and requested_agent_id != registered_id:
+                    continue
+                state = adapter.probe()
+                if state["available"] and self._runtime_states.get(registered_id) == "idle":
+                    self._runtime_states[registered_id] = "running"
+                    state["execution_state"] = "running"
+                    return adapter, state
+        return None, None
+
+    def release_runtime_agent(self, agent_id: str):
+        with self._runtime_lock:
+            if agent_id in self.runtime_adapters:
+                self._runtime_states[agent_id] = "idle"
 
 
 def _create_agents_schema(db_path: str):
